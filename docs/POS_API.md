@@ -205,3 +205,8 @@ MySQL DDL 不支援整批回滾；若遇到非預期的部分升級狀態，腳�
 - `POST /api/prep-batches/waste`：`{ "prepId": 1, "qty": 1, "wastedBy": 31, "note": "放太久" }`，`wastedBy` 規則和 `madeBy` 一樣，`note`（原因）必填。
 - `POST /api/prep-batches`：`{ "prepId": 1, "qty": 4, "madeBy": 31, "note": "茶葉換新批" }`。POS 共用帳號必填 `madeBy`（在職員工）；個人帳號不用給，一律記成自己。`qty` 大於 0、最多兩位小數，`note` 最多 200 字。
 - 權限：門市 POS、TRAINEE、STAFF、MANAGER；HQ 不行。只做紀錄，不扣庫存。
+
+## 總部報表細項
+
+- `GET /api/hq-reports/details?from=YYYY-MM-DD&to=YYYY-MM-DD&category=&source=&size=`（只限 HQ）：飲品、冷熱、甜度統計。不給日期＝今天，最多 92 天；只算有效的杯（訂單沒取消、品項不是取消或報廢）。
+- 回傳：`totalCups`、`totalRevenue`、`prevTotalCups`（上一期＝往前同樣天數）、`products[]`（`cups`、`revenue`、`prevCups`，以及這杯的 `sizes`、`tempIce`、`sugar` 分布）、整體的 `sizes`、`tempIce`、`sugar`、`cross[]`（冷熱 × 甜度，0 杯不列）、`trendBy`（一天＝`hour`，多天＝`date`）、`trend[]`、`categories`，以及 `toppings`（`toppedCups` 有加料的杯數、`totalPortions`、`revenue` 實收、`freePortions`／`freeValue` 首份免費、`prevPortions`，`items[]` 每種加料的份數、實收、首份免費、上一期份數與 `topProducts` 最常加在哪幾杯）。另外 `options`（客製選項，041）：`optionCups` 至少用了一個客製的杯數，`items[]` 每個選項（依 `option_id` 統計、顯示目前名稱）的 `cups`、`prevCups`、`products[]`（是哪些飲品用的：`cups`、`productCups` 那杯飲品的總杯數）與 `trend[]`；`products[].options` 是每杯飲品用了哪些客製。

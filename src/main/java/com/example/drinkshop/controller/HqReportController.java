@@ -1,5 +1,7 @@
 package com.example.drinkshop.controller;
 
+import com.example.drinkshop.dto.HqDetailDtos;
+import com.example.drinkshop.service.HqDetailService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -12,7 +14,7 @@ import java.util.*;
 /**
  * 總部專屬營運報表 API（只限 HQ 帳號，由 SecurityConfig 控制）：
  * 支援「日營收（mode=day）」與「月營收（mode=month）」切換，
- * 統計總營收、訂單數、銷售杯數、報廢損耗、營收走勢圖、熱銷飲品排行與訂單明細。
+ * 統計總營收、訂單數、銷售杯數、報廢損耗、營收走勢圖、熱銷飲品排行與訂單明細；/details 另有飲品、冷熱、甜度細項。
  */
 @RestController
 @RequestMapping("/api/hq-reports")
@@ -20,11 +22,27 @@ public class HqReportController {
 
         private final JdbcTemplate jdbc;
         private final Clock clock;
+        private final HqDetailService details;
 
-        public HqReportController(JdbcTemplate jdbc, Clock clock) {
+        public HqReportController(JdbcTemplate jdbc, Clock clock, HqDetailService details) {
                 this.jdbc = jdbc;
                 this.clock = clock;
+                this.details = details;
         }
+
+    /**
+     * GET /api/hq-reports/details?from=&to=&category=&source=&size=：飲品、冷熱、甜度統計（不給日期＝今天，最多 92 天）。
+     * 飲品：杯數、營收、和上一期（往前同樣天數）比較、每杯的杯型／冷熱／甜度分布；冷熱、甜度：分布、交叉與趨勢。
+     */
+    @GetMapping("/details")
+    public HqDetailDtos.Details details(
+            @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(name = "category", required = false) String category,
+            @RequestParam(name = "source", required = false) String source,
+            @RequestParam(name = "size", required = false) String size) {
+        return details.details(from, to, category, source, size);
+    }
 
     @GetMapping
     public Map<String, Object> report(
