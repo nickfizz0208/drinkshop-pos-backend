@@ -54,8 +54,8 @@ class PrepBatchApiTest {
         addStaff(33,"p_hq","總部","HQ");
     }
     private void addStaff(long id,String username,String name,String level) {
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (?,?,?,?,?,TRUE)",
-            id,username,passwords.encode(PASSWORD),name,level);
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (?,?,?,?,?,?,TRUE)",
+            "HQ".equals(level)?null:1L,id,username,passwords.encode(PASSWORD),name,level);
     }
     private ResultActions create(String user,String body) throws Exception {
         return mvc.perform(post("/api/prep-batches").with(login(user,PASSWORD)).contentType("application/json").content(body));
@@ -63,7 +63,7 @@ class PrepBatchApiTest {
 
     @Test
     void posPicksWhoMadeItAndPersonalAccountRecordsSelf() throws Exception {
-        var bookBefore=jdbc.queryForObject("SELECT SUM(book_qty) FROM inventory",java.math.BigDecimal.class);
+        var bookBefore=jdbc.queryForObject("SELECT SUM(book_qty) FROM store_inventory",java.math.BigDecimal.class);
         // POS 機登記：選煮的人
         create("p_pos","{\"prepId\":1,\"qty\":4,\"madeBy\":31,\"note\":\" 新茶葉 \"}")
             .andExpect(status().isCreated())
@@ -88,7 +88,7 @@ class PrepBatchApiTest {
         mvc.perform(get("/api/prep-batches/preps").with(login("p_pos",PASSWORD)))
             .andExpect(jsonPath("$[0].name").value("茶凍"));
         // 只做紀錄：不改原料帳面
-        assertEquals(0,bookBefore.compareTo(jdbc.queryForObject("SELECT SUM(book_qty) FROM inventory",java.math.BigDecimal.class)));
+        assertEquals(0,bookBefore.compareTo(jdbc.queryForObject("SELECT SUM(book_qty) FROM store_inventory",java.math.BigDecimal.class)));
     }
 
     @Test

@@ -16,9 +16,11 @@ public final class ScheduleDtos {
                                  @NotNull LocalTime startTime, @NotNull LocalTime endTime) {}
     public record UpdateTemplate(@NotBlank @Size(max = 20) String name,
                                  @NotNull LocalTime startTime, @NotNull LocalTime endTime, @NotNull Boolean active) {}
-    public record TemplateResponse(Long templateId, String name, LocalTime startTime, LocalTime endTime, boolean active) {
+    /** shared（052）：true＝總部共用的班別，店長不能改。 */
+    public record TemplateResponse(Long templateId, String name, LocalTime startTime, LocalTime endTime, boolean active,
+                                   boolean shared) {
         public static TemplateResponse from(ShiftTemplate t) {
-            return new TemplateResponse(t.getId(), t.getName(), t.getStartTime(), t.getEndTime(), t.isActive());
+            return new TemplateResponse(t.getId(), t.getName(), t.getStartTime(), t.getEndTime(), t.isActive(), t.getStoreId() == null);
         }
     }
 

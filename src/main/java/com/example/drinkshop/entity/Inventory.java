@@ -33,24 +33,25 @@ public class Inventory {
     @Column(name = "per_pack", precision = 12, scale = 2)
     private BigDecimal perPack;
 
+    // 以下五個是「這間店」的庫存（052，store_inventory），由 StoreStockRepository 填進來，不由這個實體寫入
     // 系統帳面現有庫存量
-    @Column(name = "book_qty", precision = 12, scale = 2, nullable = false)
+    @Transient
     private BigDecimal bookQty = BigDecimal.ZERO;
 
     // 安全庫存警示水位
-    @Column(name = "safety_stock", precision = 12, scale = 2, nullable = false)
+    @Transient
     private BigDecimal safetyStock = BigDecimal.ZERO;
 
     // 盤點回報實際數量
-    @Column(name = "reported_qty", precision = 12, scale = 2)
+    @Transient
     private BigDecimal reportedQty;
 
     // 最後盤點回報人員員工編號
-    @Column(name = "reported_by")
+    @Transient
     private Long reportedBy;
 
     // 最後盤點回報時間
-    @Column(name = "reported_at")
+    @Transient
     private LocalDateTime reportedAt;
 
     // 原料進貨單位成本

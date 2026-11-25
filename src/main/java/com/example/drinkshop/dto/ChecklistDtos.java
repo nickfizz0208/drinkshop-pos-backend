@@ -27,11 +27,12 @@ public final class ChecklistDtos {
      */
     public record CreateRecord(@NotNull Long itemId, Long staffId) {}
 
+    /** shared（052）：true＝總部共用的項目，店長不能改。 */
     public record ItemResponse(Long itemId, String name, Frequency frequency, int targetCount, boolean active,
-                               LocalDateTime createdAt, LocalDateTime updatedAt) {
+                               LocalDateTime createdAt, LocalDateTime updatedAt, boolean shared) {
         public static ItemResponse from(ChecklistItem i) {
             return new ItemResponse(i.getId(), i.getName(), i.getFrequency(), i.getTargetCount(), i.isActive(),
-                i.getCreatedAt(), i.getUpdatedAt());
+                i.getCreatedAt(), i.getUpdatedAt(), i.getStoreId() == null);
         }
     }
 

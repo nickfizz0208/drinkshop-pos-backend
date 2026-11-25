@@ -60,15 +60,18 @@ class SaleStatusApiTest {
         addStaff(33,"s_hq","總部","HQ");
     }
     private void addStaff(long id,String username,String name,String level) {
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (?,?,?,?,?,TRUE)",
-            id,username,passwords.encode(PASSWORD),name,level);
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (?,?,?,?,?,?,TRUE)",
+            "HQ".equals(level)?null:1L,id,username,passwords.encode(PASSWORD),name,level);
     }
     private ResultActions put(String user,String body) throws Exception {
         return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/sale-status")
             .with(login(user,PASSWORD)).contentType("application/json").content(body));
     }
     private boolean onSale(String table,String key,long id) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT on_sale FROM "+table+" WHERE "+key+"=?",Boolean.class,id));
+        // 052：停售是各店的（前鎮店 store_id 1）；沒有資料列＝販售中
+        String store=switch(table){ case "inventory"->"store_inventory"; case "prep_item"->"store_prep"; case "product"->"store_product"; default->"store_topping"; };
+        var rows=jdbc.queryForList("SELECT on_sale FROM "+store+" WHERE store_id=1 AND "+key+"=?",Boolean.class,id);
+        return rows.isEmpty() || Boolean.TRUE.equals(rows.getFirst());
     }
 
     @Test

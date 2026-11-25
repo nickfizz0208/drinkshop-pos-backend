@@ -27,10 +27,12 @@ public class DailyShiftController {
     private final DailyShiftService dailyShiftService;
     private final PosRepository posRepository;
     private final java.time.Clock clock;
+    private final com.example.drinkshop.service.CurrentStore stores;
 
-    public DailyShiftController(DailyShiftService dailyShiftService, PosRepository posRepository, java.time.Clock clock) {
+    public DailyShiftController(DailyShiftService dailyShiftService, PosRepository posRepository, java.time.Clock clock,
+                                com.example.drinkshop.service.CurrentStore stores) {
         this.dailyShiftService = dailyShiftService;
-        this.posRepository = posRepository; this.clock = clock;
+        this.posRepository = posRepository; this.clock = clock; this.stores = stores;
     }
 
     /**
@@ -44,11 +46,12 @@ public class DailyShiftController {
         LocalDate date = request.businessDate() != null ? request.businessDate() : LocalDate.now(clock);
         // 開班一定要選「誰開的」：開班 API 只限 POS 共用帳號呼叫，而 POS 帳號不是人，
         // 所以開班人員必須由畫面選擇，而且要是在職的員工本人
-        Long staffId = requirePerson(request.staffId(), "開班");
+        long storeId = stores.id();
+        Long staffId = requirePerson(storeId, request.staffId(), "開班");
 
         DailyShift shift;
         try {
-            shift = dailyShiftService.openShift(date, staffId, request.pettyCash(), request.rolesJson());
+            shift = dailyShiftService.openShift(storeId, date, staffId, request.pettyCash(), request.rolesJson());
         } catch (IllegalStateException alreadyOpened) {
             throw ApiException.conflict("今天已經開班，不可重複開班");
         }
@@ -65,11 +68,12 @@ public class DailyShiftController {
             Principal principal) {
         LocalDate date = request.businessDate() != null ? request.businessDate() : LocalDate.now(clock);
         // 關班和開班一樣，要選「誰關的」，必須是在職員工本人，且目前必須在班
-        Long staffId = requirePerson(request.staffId(), "關班");
+        long storeId = stores.id();
+        Long staffId = requirePerson(storeId, request.staffId(), "關班");
 
         ShiftClosingSummaryResponse summary;
         try {
-            summary = dailyShiftService.closeShiftFromPos(date, staffId, request.countedCash(), request.diffReason());
+            summary = dailyShiftService.closeShiftFromPos(storeId, date, staffId, request.countedCash(), request.diffReason());
         } catch (com.example.drinkshop.exception.ResourceNotFoundException notOpened) {
             throw ApiException.conflict("今天還沒開班，不能關班");
         } catch (IllegalStateException alreadyClosed) {
@@ -85,10 +89,11 @@ public class DailyShiftController {
     @PostMapping("/reopen")
     public ResponseEntity<DailyShift> reopenShift(@RequestBody(required = false) ReopenShiftRequest request) {
         LocalDate date = request != null && request.businessDate() != null ? request.businessDate() : LocalDate.now(clock);
+        long storeId = stores.id();
         try {
-            return ResponseEntity.ok(dailyShiftService.reopenShift(date));
+            return ResponseEntity.ok(dailyShiftService.reopenShift(storeId, date));
         } catch (IllegalStateException notClosed) {
-            boolean exists = posRepository.rows("SELECT 1 FROM daily_shift WHERE business_date=?", date).size() > 0;
+            boolean exists = posRepository.rows("SELECT 1 FROM daily_shift WHERE store_id=? AND business_date=?", storeId, date).size() > 0;
             throw ApiException.conflict(exists ? "今天還在營業中，不用重新開班" : "今天還沒開班，請直接開班");
         }
     }
@@ -100,14 +105,14 @@ public class DailyShiftController {
     @GetMapping("/{businessDate}")
     public ResponseEntity<DailyShift> getShift(
             @PathVariable("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate) {
-        DailyShift shift = dailyShiftService.getShift(businessDate);
+        DailyShift shift = dailyShiftService.getShift(stores.id(), businessDate);
         return ResponseEntity.ok(shift);
     }
 
-    // 開班、關班人員：一定要選，而且要是在職員工本人（POS 共用帳號不是人）
-    private Long requirePerson(Long staffId, String action) {
+    // 開班、關班人員：一定要選，而且要是這間店的在職員工本人（POS 共用帳號不是人）
+    private Long requirePerson(long storeId, Long staffId, String action) {
         if (staffId == null) throw ApiException.bad("請選擇" + action + "人員");
-        var person = posRepository.rows("SELECT level, active FROM staff_account WHERE staff_id=?", staffId);
+        var person = posRepository.rows("SELECT level, active FROM staff_account WHERE staff_id=? AND store_id=?", staffId, storeId);
         if (person.isEmpty() || !isTrue(person.get(0).get("active")) || "POS".equals(person.get(0).get("level")))
             throw ApiException.bad(action + "人員必須是在職員工");
         return staffId;

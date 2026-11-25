@@ -39,20 +39,21 @@ public class InventoryCountController {
     /** POST /api/inventory-counts/{countId}/approve：店長審核確認盤點紀錄，並正式更新原料帳面庫存。 */
     @PostMapping("/{countId}/approve")
     public java.util.Map<String, Object> approve(@PathVariable("countId") long countId, Principal principal) {
-        return counts.approveCount(countId, currentStaffId(principal));
+        return counts.approveCount(countId, current(principal));
     }
 
     /** GET /api/inventory-counts/types?includeInactive=true：盤點類型（不填只列啟用中的）。 */
     @GetMapping("/types")
-    List<CountType> types(@RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive) {
-        return counts.types(includeInactive);
+    List<CountType> types(@RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive,
+                          Principal principal) {
+        return counts.types(includeInactive, current(principal));
     }
 
     /** POST /api/inventory-counts/types：新增盤點類型（只限店長、總部；SecurityConfig 擋）。 */
     @PostMapping("/types")
     @ResponseStatus(HttpStatus.CREATED)
     CountType createType(@Valid @RequestBody SaveType request, Principal principal) {
-        return counts.createType(request, currentStaffId(principal));
+        return counts.createType(request, current(principal));
     }
 
     /**
@@ -61,7 +62,7 @@ public class InventoryCountController {
     @PutMapping("/types/{typeId}")
     CountType updateType(@PathVariable("typeId") long typeId, @Valid @RequestBody SaveType request,
             Principal principal) {
-        return counts.updateType(typeId, request, currentStaffId(principal));
+        return counts.updateType(typeId, request, current(principal));
     }
 
     /** GET /api/inventory-counts/items：盤點用的原料清單（含帳面數量、是否允許小數）。 */
@@ -83,9 +84,12 @@ public class InventoryCountController {
 
     // 經手人一律是目前登入的帳號，不接受前端指定，避免冒用別人的名義
     private long currentStaffId(Principal principal) {
+        return current(principal).id();
+    }
+
+    private Staff current(Principal principal) {
         return posRepository.staff(principal.getName())
                 .filter(Staff::active)
-                .map(Staff::id)
                 .orElseThrow(() -> ApiException.unauthorized("員工帳號已停用"));
     }
 }

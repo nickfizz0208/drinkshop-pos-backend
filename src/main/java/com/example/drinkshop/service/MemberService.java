@@ -21,9 +21,11 @@ public class MemberService {
     private final OrderService orders;
     private final EntityManager em;
     private final HereService here;
+    private final CurrentStore stores;
 
     public MemberService(MemberRepository members, PosRepository pos, OrderService orders, EntityManager em,
-            HereService here) {
+            HereService here, CurrentStore stores) {
+        this.stores = stores;
         this.members = members;
         this.pos = pos;
         this.orders = orders;
@@ -34,8 +36,9 @@ public class MemberService {
     @Transactional(readOnly = true)
     public List<Response> search(String keyword) {
         String k = keyword == null ? "" : keyword.trim();
-        var found = k.isEmpty() ? members.findTop50ByOrderByCreatedAtDesc()
-                : members.findTop50ByPhoneContainingOrNameContainingOrderByPhoneAsc(k, k);
+        long store = stores.id();
+        var found = k.isEmpty() ? members.findTop50ByStoreIdOrderByCreatedAtDesc(store)
+                : members.findTop50ByStoreIdAndPhoneContainingOrStoreIdAndNameContainingOrderByPhoneAsc(store, k, store, k);
         return found.stream().map(Response::from).toList();
     }
 
@@ -48,10 +51,11 @@ public class MemberService {
     public Response create(Create request, String username) {
         orders.actor(username);
         String phone = request.phone().trim();
-        if (members.existsById(phone))
+        long store = stores.id();
+        if (members.existsByStoreIdAndPhone(store, phone))
             throw ApiException.conflict("此電話已經是會員");
         checkLocation(request.lat(), request.lng());
-        var member = new Member(phone, request.name().trim());
+        var member = new Member(store, phone, request.name().trim());
         apply(member, request.address(), request.lat(), request.lng(), request.note());
         em.persist(member);
         em.flush();
@@ -86,11 +90,11 @@ public class MemberService {
     @Transactional
     public void delete(String phone, String username) {
         var staff = orders.actor(username);
-        if (!Set.of("MANAGER", "HQ").contains(staff.level()))
-            throw new ApiException(HttpStatus.FORBIDDEN, "只有店長或總部可以刪除會員");
+        if (!Set.of("MANAGER").contains(staff.level()))
+            throw new ApiException(HttpStatus.FORBIDDEN, "只有店長可以刪除會員");
         var member = find(phone);
         long orderCount = PosRepository.number(
-                pos.one("SELECT COUNT(*) AS c FROM pos_order WHERE member_phone=?", member.getPhone()), "c");
+                pos.one("SELECT COUNT(*) AS c FROM pos_order WHERE store_id=? AND member_phone=?", member.getStoreId(), member.getPhone()), "c");
         if (orderCount > 0)
             throw ApiException.conflict("此會員已有訂單紀錄，不能刪除");
         members.delete(member);
@@ -108,7 +112,7 @@ public class MemberService {
         if (member.getLat() == null) {
             if (member.getAddress() == null)
                 throw ApiException.bad("此會員沒有地址，請先補上地址或在地圖上設定位置");
-            var geo = here.geocode(member.getAddress());
+            var geo = here.geocode(member.getAddress(), origin());
             member.setLat(geo.lat());
             member.setLng(geo.lng());
             member.setGeoSource(Member.GeoSource.GEOCODE);
@@ -116,7 +120,7 @@ public class MemberService {
             needsReview = geo.needsReview();
             label = geo.label();
         }
-        var route = here.route(member.getLat(), member.getLng());
+        var route = here.route(origin(), member.getLat(), member.getLng());
         return new DeliveryRoute(member.getLat(), member.getLng(), member.getGeoSource(), needsReview,
             label, route.distanceM(), route.polylines());
     }
@@ -127,16 +131,22 @@ public class MemberService {
         return pos.rows(
                 """
                         SELECT order_id,order_no,business_date,source,payment,payment_status,paid_amount,refunded_amount,total,status,created_at
-                        FROM pos_order WHERE member_phone=? ORDER BY order_id DESC LIMIT 50
+                        FROM pos_order WHERE store_id=? AND member_phone=? ORDER BY order_id DESC LIMIT 50
                         """,
-                member.getPhone());
+                member.getStoreId(), member.getPhone());
+    }
+
+    /** 外送路線的起點：這間店的座標；分店沒設定座標就用預設的門市座標。 */
+    public HereService.Origin origin() {
+        var store = stores.require();
+        return store.lat() == null || store.lng() == null ? here.defaultOrigin() : new HereService.Origin(store.lat(), store.lng());
     }
 
     private Member find(String phone) {
         String p = phone == null ? "" : phone.trim();
         if (!p.matches(PHONE_PATTERN))
             throw ApiException.bad("電話格式不正確");
-        return members.findById(p).orElseThrow(() -> ApiException.missing("找不到此會員"));
+        return members.findByStoreIdAndPhone(stores.id(), p).orElseThrow(() -> ApiException.missing("找不到此會員"));
     }
 
     private static boolean sameValue(BigDecimal a, BigDecimal b) {

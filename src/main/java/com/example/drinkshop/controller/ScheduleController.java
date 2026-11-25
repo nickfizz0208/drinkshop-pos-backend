@@ -24,8 +24,9 @@ public class ScheduleController {
 
     /** GET /api/schedule/templates?includeInactive=true */
     @GetMapping("/templates")
-    List<TemplateResponse> templates(@RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive) {
-        return service.listTemplates(includeInactive);
+    List<TemplateResponse> templates(@RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive,
+                                     java.security.Principal principal) {
+        return service.listTemplates(includeInactive, principal.getName());
     }
 
     /** POST /api/schedule/templates { name, startTime, endTime } */

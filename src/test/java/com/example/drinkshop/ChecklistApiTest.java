@@ -51,15 +51,15 @@ class ChecklistApiTest {
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"), new ClassPathResource("data-h2.sql"))
                 .execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'c_staff',?,'測試員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (11,'c_manager',?,'測試店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (12,'c_left',?,'離職員工','STAFF',FALSE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (20,'c_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'c_staff',?,'測試員工','STAFF',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'c_manager',?,'測試店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'c_left',?,'離職員工','STAFF',FALSE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,20,'c_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
         // 今天開班，測試員工與店長打卡上班（打勾的人必須在班）
         var now = LocalDateTime.now(ZoneId.of("Asia/Taipei"));
-        jdbc.update("INSERT INTO daily_shift(business_date,status,opened_by,opened_at,petty_cash,roles_json) VALUES (?,'OPEN',11,?,2000,'[]')", now.toLocalDate(), now);
-        jdbc.update("INSERT INTO shift_staff(business_date,staff_id,clock_in_at) VALUES (?,10,?)", now.toLocalDate(), now);
-        jdbc.update("INSERT INTO shift_staff(business_date,staff_id,clock_in_at) VALUES (?,11,?)", now.toLocalDate(), now);
+        jdbc.update("INSERT INTO daily_shift(store_id,business_date,status,opened_by,opened_at,petty_cash,roles_json) VALUES (1,?,'OPEN',11,?,2000,'[]')", now.toLocalDate(), now);
+        jdbc.update("INSERT INTO shift_staff(store_id,business_date,staff_id,clock_in_at) VALUES (1,?,10,?)", now.toLocalDate(), now);
+        jdbc.update("INSERT INTO shift_staff(store_id,business_date,staff_id,clock_in_at) VALUES (1,?,11,?)", now.toLocalDate(), now);
     }
 
     private long createItem(String json) throws Exception {

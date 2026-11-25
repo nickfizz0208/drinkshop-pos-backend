@@ -21,6 +21,7 @@ import static com.example.drinkshop.repository.PosRepository.*;
  * 訂單的主要業務流程。閱讀順序：create 建單 → changeStatus 製作／取餐 → cancel 取消。
  * Controller 負責接 HTTP 請求，這裡負責計價、庫存、退款與狀態，repo 負責執行 SQL。
  * 帶有 @Transactional 的方法會把資料庫操作放在同一筆交易中：失敗時一起回滾。
+ * 分店（052）：訂單、開班、會員都是登入帳號那間店的；訂單編號前面加分店代碼（例如 QZ-）。別間店的訂單當作找不到。
  */
 @Service
 public class OrderService {
@@ -28,8 +29,9 @@ public class OrderService {
     private final RuleService rules;
     private final SaleStatusRepository sale;
     private final Clock clock;
-    public OrderService(PosRepository repo,RuleService rules,SaleStatusRepository sale,Clock clock) {
-        this.repo=repo; this.rules=rules; this.sale=sale; this.clock=clock;
+    private final CurrentStore stores;
+    public OrderService(PosRepository repo,RuleService rules,SaleStatusRepository sale,Clock clock,CurrentStore stores) {
+        this.repo=repo; this.rules=rules; this.sale=sale; this.clock=clock; this.stores=stores;
     }
     // 計價後的暫存明細：price 是「含加料的單杯售價」。
     private record Priced(Item item,Map<String,Object> product,List<Map<String,Object>> toppings,List<Map<String,Object>> options,BigDecimal price) {}
@@ -44,8 +46,9 @@ public class OrderService {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Map<String,Object> create(Create request,String username) {
         Staff staff=actor(username);
-        // 同一次送單重試沿用 requestId；若先前已成功，回傳原單，避免多建單、多扣料。
-        String orderNo=request.requestId().toString();
+        var store=stores.of(staff);
+        // 同一次送單重試沿用 requestId；若先前已成功，回傳原單，避免多建單、多扣料。訂單編號＝分店代碼-requestId（052）
+        String orderNo=store.code()+"-"+request.requestId();
         String hash=hashRequest(request);
         var existing=repo.rows("SELECT * FROM pos_order WHERE order_no=?",orderNo);
         if (!existing.isEmpty()) return replay(existing.getFirst(),hash,staff.id());
@@ -55,11 +58,11 @@ public class OrderService {
             throw ApiException.bad("稍後收款的訂單不能填付款方式或實收現金");
         if (!request.unpaid() && request.payment()==null) throw ApiException.bad("請選擇付款方式");
         LocalDate date=LocalDate.now(clock);
-        lockShift(date);
+        lockShift(store.id(),date);
         // 同營業日的訂單異動先鎖開班資料，依序處理；等鎖期間可能已建單，所以再查一次。
         existing=repo.rows("SELECT * FROM pos_order WHERE order_no=?",orderNo);
         if (!existing.isEmpty()) return replay(existing.getFirst(),hash,staff.id());
-        if (request.memberPhone()!=null && repo.rows("SELECT phone FROM member WHERE phone=?",request.memberPhone()).isEmpty())
+        if (request.memberPhone()!=null && repo.rows("SELECT phone FROM member WHERE store_id=? AND phone=?",store.id(),request.memberPhone()).isEmpty())
             throw ApiException.missing("找不到此會員電話，請先建立會員");
         if (request.payment()!=Payment.CASH && request.receivedCash()!=null) throw ApiException.bad("非現金付款不需要實收現金");
 
@@ -68,9 +71,12 @@ public class OrderService {
         // 一張訂單有多筆 Item；每筆可有多杯，但共用杯型、冰甜、加料與備註。
         for (Item item:request.items()) {
             var product=repo.product(item.productId());
+            // 停售、售完是各店自己的（052）
+            if (sale.productSelfStopped(store.id(),item.productId())) throw ApiException.conflict("飲品已停售");
+            if (sale.productSoldOut(store.id(),item.productId())) throw ApiException.conflict("飲品已售完");
             rules.validate(item,product);
             // 原料或半成品停售（028）：用到它的飲品一起停售
-            var stopped=sale.stoppedMaterialsOfProduct(item.productId());
+            var stopped=sale.stoppedMaterialsOfProduct(store.id(),item.productId());
             if (!stopped.isEmpty()) throw ApiException.conflict("「"+product.get("name")+"」已停售（"+String.join("、",stopped)+" 停售）");
             BigDecimal price=sizePrice(product,item.size());
             // 同一種加料可以加兩份（039）：照加入順序合成「哪一種、幾份」，每份都算錢
@@ -85,11 +91,11 @@ public class OrderService {
             for (var entry:counts.entrySet()) {
                 long id=entry.getKey(); int count=entry.getValue();
                 var topping=new LinkedHashMap<>(repo.topping(id));
-                if (!flag(topping,"on_sale")) throw ApiException.conflict("加料已下架");
+                if (sale.toppingSelfStopped(store.id(),id)) throw ApiException.conflict("加料已下架");
                 // 每種加料最多幾份記在資料庫 topping.max_qty（040）
                 int max=number(topping,"max_qty") > 0 ? (int)number(topping,"max_qty") : 1;
                 if (count>max) throw ApiException.bad("「"+topping.get("name")+"」最多加 "+max+" 份");
-                var toppingStopped=sale.stoppedMaterialsOfTopping(id);
+                var toppingStopped=sale.stoppedMaterialsOfTopping(store.id(),id);
                 if (!toppingStopped.isEmpty()) throw ApiException.conflict("加料「"+topping.get("name")+"」已停售（"+String.join("、",toppingStopped)+" 停售）");
                 int freeQty=Long.valueOf(id).equals(freeToppingId) ? 1 : 0;
                 price=price.add(Money.from(topping,"price").multiply(BigDecimal.valueOf(count-freeQty)));
@@ -121,14 +127,21 @@ public class OrderService {
         // 點餐和配方分開：不讀配方、不扣帳面庫存（帳面以盤點為準），也不檢查庫存夠不夠；沒有配方的飲品照樣可以點。
         // 配方只記「用了哪些材料」，沒有份量，所以每杯不計算原料成本（deducted_inventory_json、material_cost 留空，舊訂單保留原值）。
         LocalDateTime now=LocalDateTime.now(clock);
-        long orderId=repo.insert("order_id", """
-            INSERT INTO pos_order(order_no,business_date,member_phone,source,payment,total,received_cash,change_cash,
+        long orderId;
+        try { orderId=repo.insert("order_id", """
+            INSERT INTO pos_order(store_id,order_no,business_date,member_phone,source,payment,total,received_cash,change_cash,
                 status,distance,duration,address_note,note,created_by,created_at,request_hash,payment_status,paid_amount)
-            VALUES (?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?,?,?)
-            """,orderNo,date,request.memberPhone(),request.source().name(),request.payment()==null?null:request.payment().name(),total,
+            VALUES (?,?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?,?,?)
+            """,store.id(),orderNo,date,request.memberPhone(),request.source().name(),request.payment()==null?null:request.payment().name(),total,
             request.receivedCash(),request.payment()==Payment.CASH?request.receivedCash().subtract(total):null,
             request.distance(),request.duration(),request.addressNote(),request.note(),staff.id(),now,hash,
             request.unpaid()?"UNPAID":"PAID",request.unpaid()?Money.ZERO:total);
+        } catch (org.springframework.dao.DuplicateKeyException sameRequest) {
+            // 同一個 requestId 的重送剛好同時進來、另一筆已先寫入：回傳那一張，不建第二張
+            existing=repo.rows("SELECT * FROM pos_order WHERE order_no=?",orderNo);
+            if (existing.isEmpty()) throw sameRequest;
+            return replay(existing.getFirst(),hash,staff.id());
+        }
         // 存下當時的品名與售價；以後改菜單，不回頭改歷史訂單。
         for(Priced line:priced) {
             Item item=line.item();
@@ -181,7 +194,7 @@ public class OrderService {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     // 替「先接單、稍後付款」的舊訂單補收款，只記錄店員確認的結果，沒有呼叫金流平台。
     public Map<String,Object> collect(long id,Collect request,String username) {
-        actor(username); var order=lockOrder(id);
+        var staff=actor(username); var order=lockOrder(id,staff);
         if(request.payment()==Payment.UBER_EATS) throw ApiException.bad("Uber Eats 不是付款方式");
         if("PAID".equals(order.get("payment_status"))) {
             if(request.payment().name().equals(order.get("payment")) &&
@@ -199,21 +212,31 @@ public class OrderService {
         return repo.detail(id);
     }
     // 日結後禁止改單；鎖定順序統一為「開班 → 訂單 → 明細／庫存」。
-    private void lockShift(LocalDate date) {
-        var rows=repo.rows("SELECT * FROM daily_shift WHERE business_date=? FOR UPDATE",date);
+    private void lockShift(long storeId,LocalDate date) {
+        var rows=repo.rows("SELECT * FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE",storeId,date);
         if(rows.isEmpty() || !"OPEN".equals(rows.getFirst().get("status")))
             throw ApiException.conflict("此營業日尚未開班或已日結，不能結帳或修改訂單");
     }
-    private Map<String,Object> lockOrder(long id) {
-        var before=repo.order(id);
-        lockShift(LocalDate.parse(before.get("business_date").toString()));
+    /** 訂單必須是登入帳號那間店的；別間店的訂單當作找不到（052）。回傳訂單主檔。 */
+    public Map<String,Object> requireOrderOfStore(long id) { return requireOrderOfStore(id,stores.id()); }
+    private Map<String,Object> requireOrderOfStore(long id,long storeId) {
+        var rows=repo.rows("SELECT * FROM pos_order WHERE order_id=? AND store_id=?",id,storeId);
+        if(rows.isEmpty()) throw ApiException.missing("找不到指定資料");
+        return rows.getFirst();
+    }
+    public Map<String,Object> requireOrderOfStore(long id,Staff staff) { return requireOrderOfStore(id,storeOf(staff)); }
+    /** 登入帳號的分店編號（服務可能在 HTTP 請求以外被呼叫，所以從員工資料找）。 */
+    private long storeOf(Staff staff) { return stores.of(staff).id(); }
+    private Map<String,Object> lockOrder(long id,Staff staff) {
+        var before=requireOrderOfStore(id,storeOf(staff));
+        lockShift(number(before,"store_id"),LocalDate.parse(before.get("business_date").toString()));
         return repo.one("SELECT * FROM pos_order WHERE order_id=? FOR UPDATE",id);
     }
 
     @Transactional(isolation=Isolation.READ_COMMITTED)
     // 單筆明細只能向前：待製作 → 製作中 → 完成待取 → 已取餐；取消另走 cancel。
     public Map<String,Object> changeStatus(long orderId,long itemId,ItemStatus next,String username) {
-        actor(username); var order=lockOrder(orderId);
+        var staff=actor(username); var order=lockOrder(orderId,staff);
         var item=repo.one("SELECT * FROM order_item WHERE order_id=? AND item_id=? FOR UPDATE",orderId,itemId);
         String previous=item.get("status").toString();
         if(previous.equals(next.name())) return repo.detail(orderId);
@@ -231,7 +254,7 @@ public class OrderService {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     // 整單操作只推進符合上一階段的明細；整單取餐還要求已收款且沒有未完成飲品。
     public Map<String,Object> changeAllStatuses(long orderId,ItemStatus next,String username) {
-        actor(username); var order=lockOrder(orderId);
+        var staff=actor(username); var order=lockOrder(orderId,staff);
         String previous=switch(next) {
             case MAKING -> "PENDING";
             case DONE -> "MAKING";
@@ -255,7 +278,7 @@ public class OrderService {
     // itemId 為 null 表示整單；有值則取消該明細的全部杯數，目前不拆同筆中的單杯。
     // 尚未製作：轉 CANCELLED；已開始製作：轉 WASTED。點餐不扣帳面庫存，所以取消也不回補。
     public Map<String,Object> cancel(long orderId,Long itemId,Cancel request,String username) {
-        Staff staff=actor(username); var order=lockOrder(orderId);
+        Staff staff=actor(username); var order=lockOrder(orderId,staff);
         var items=repo.rows("SELECT * FROM order_item WHERE order_id=? ORDER BY item_id FOR UPDATE",orderId);
         if(itemId!=null) items=items.stream().filter(i->number(i,"item_id")==itemId).toList();
         if(items.isEmpty()) throw ApiException.missing("找不到訂單明細");
@@ -291,10 +314,10 @@ public class OrderService {
     /** 新報廢入口只接受製作中／待取餐；預設不退款，退款必須明確傳入。 */
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Map<String,Object> recordWastage(long itemId, Cancel request, String username) {
-        actor(username);
+        var staff=actor(username);
         var before=repo.one("SELECT order_id FROM order_item WHERE item_id=?",itemId);
         long orderId=number(before,"order_id");
-        lockOrder(orderId);
+        lockOrder(orderId,staff);
         var item=repo.one("SELECT status FROM order_item WHERE item_id=? FOR UPDATE",itemId);
         if (!Set.of("MAKING","DONE","WASTED").contains(item.get("status")))
             throw ApiException.conflict("只有製作中或待取餐品項可報廢；待製作請走取消，已取餐不支援報廢");

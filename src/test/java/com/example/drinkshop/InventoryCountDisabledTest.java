@@ -45,7 +45,7 @@ class InventoryCountDisabledTest {
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"), new ClassPathResource("data-h2.sql"))
                 .execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'c_staff',?,'盤點員工','STAFF',TRUE)", passwords.encode("pass1234"));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'c_staff',?,'盤點員工','STAFF',TRUE)", passwords.encode("pass1234"));
     }
 
     @Test

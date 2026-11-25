@@ -11,6 +11,10 @@ public class PublishedSchedule {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "published_id")
     private Long id;
+    // 分店（052）
+    @Column(name = "store_id", nullable = false, updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
     @Column(name = "work_date", nullable = false)
     private LocalDate workDate;
     @Column(name = "staff_id", nullable = false)
@@ -30,7 +34,7 @@ public class PublishedSchedule {
     protected PublishedSchedule() {}
     /** 從草稿複製一份。 */
     public PublishedSchedule(StaffSchedule draft) {
-        this.workDate = draft.getWorkDate(); this.staffId = draft.getStaffId(); this.templateId = draft.getTemplateId();
+        this.storeId = draft.getStoreId(); this.workDate = draft.getWorkDate(); this.staffId = draft.getStaffId(); this.templateId = draft.getTemplateId();
         this.startTime = draft.getStartTime(); this.endTime = draft.getEndTime(); this.note = draft.getNote();
         this.tagIds = draft.getTagIds();
     }

@@ -24,10 +24,5 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
     // 依完整名稱精確查詢原料
     Optional<Inventory> findByName(String name);
 
-    // 依盤點回報人員查詢原料清單
-    List<Inventory> findByReportedBy(Long reportedBy);
 
-    // 查詢當前帳面庫存低於安全庫存的原料清單（低庫存警示）
-    @Query("SELECT i FROM Inventory i WHERE i.bookQty < i.safetyStock")
-    List<Inventory> findLowStockInventories();
 }

@@ -35,6 +35,10 @@ public class HereService {
 
     public record GeoResult(BigDecimal lat, BigDecimal lng, String label, boolean needsReview) {}
     public record RouteResult(int distanceM, List<String> polylines) {}
+    /** 起點（分店的座標，052）。 */
+    public record Origin(BigDecimal lat, BigDecimal lng) {
+        String text() { return lat + "," + lng; }
+    }
     private record Cached(RouteResult result, Instant at) {}
 
     private final RestClient http;
@@ -58,11 +62,17 @@ public class HereService {
         this.storeLng = storeLng;
     }
 
+    /** 分店沒有設定座標時用的預設起點（pos.store.lat / pos.store.lng）。 */
+    public Origin defaultOrigin() { return new Origin(storeLat, storeLng); }
+
     /** 地址 → 座標。限台灣、以門市附近優先。找不到時丟 404。 */
-    public GeoResult geocode(String address) {
+    public GeoResult geocode(String address) { return geocode(address, defaultOrigin()); }
+
+    /** 地址 → 座標，以 origin 附近優先。 */
+    public GeoResult geocode(String address, Origin origin) {
         JsonNode body = call(() -> http.get()
             .uri("https://geocode.search.hereapi.com/v1/geocode?q={q}&in=countryCode:TWN&at={at}&lang=zh-TW&limit=1&apiKey={key}",
-                address, storeLat + "," + storeLng, key())
+                address, origin.text(), key())
             .retrieve().body(JsonNode.class));
         JsonNode item = body == null ? null : body.path("items").path(0);
         if (item == null || item.isMissingNode() || item.path("position").isMissingNode())
@@ -84,15 +94,18 @@ public class HereService {
     }
 
     /** 門市 → 終點的機車路線。 */
-    public RouteResult route(BigDecimal lat, BigDecimal lng) {
-        String cacheKey = lat.setScale(6, RoundingMode.HALF_UP) + "," + lng.setScale(6, RoundingMode.HALF_UP);
+    public RouteResult route(BigDecimal lat, BigDecimal lng) { return route(defaultOrigin(), lat, lng); }
+
+    /** origin（分店）→ 終點的機車路線。 */
+    public RouteResult route(Origin origin, BigDecimal lat, BigDecimal lng) {
+        String cacheKey = origin.text() + ">" + lat.setScale(6, RoundingMode.HALF_UP) + "," + lng.setScale(6, RoundingMode.HALF_UP);
         Instant now = clock.instant();
         Cached cached = routes.get(cacheKey);
         if (cached != null && cached.at().plus(ROUTE_CACHE).isAfter(now)) return cached.result();
 
         JsonNode body = call(() -> http.get()
             .uri("https://router.hereapi.com/v8/routes?transportMode=scooter&origin={o}&destination={d}&return=polyline,summary&apiKey={key}",
-                storeLat + "," + storeLng, lat + "," + lng, key())
+                origin.text(), lat + "," + lng, key())
             .retrieve().body(JsonNode.class));
         JsonNode route = body == null ? null : body.path("routes").path(0);
         if (route == null || route.isMissingNode())

@@ -19,7 +19,8 @@ import java.util.List;
 /**
  * 檢查表：工作項目由店長以上管理；打勾時記錄「做事的人」（前端選擇的 staffId），不是登入帳號。
  * 打勾的人必須是目前在班的人（shift_staff 今天還沒打卡下班）。
- * 個人帳號只能記自己、只能取消自己的紀錄；POS 共用帳號可替在班的人打勾；店長、總部可取消任何紀錄。
+ * 個人帳號只能記自己、只能取消自己的紀錄；POS 共用帳號可替在班的人打勾；店長可取消任何紀錄。
+ * 分店（052）：項目有總部共用（store_id 空的，總部管理）和各店自訂（店長管理）；打勾紀錄各店分開。
  */
 @Service
 @Transactional
@@ -28,10 +29,11 @@ public class ChecklistService {
     private final ChecklistRecordRepository records;
     private final ShiftStaffService shiftStaff;
     private final Clock clock;
+    private final CurrentStore stores;
 
     public ChecklistService(ChecklistItemRepository items, ChecklistRecordRepository records,
-                            ShiftStaffService shiftStaff, Clock clock) {
-        this.items = items; this.records = records; this.shiftStaff = shiftStaff; this.clock = clock;
+                            ShiftStaffService shiftStaff, Clock clock, CurrentStore stores) {
+        this.items = items; this.records = records; this.shiftStaff = shiftStaff; this.clock = clock; this.stores = stores;
     }
 
     /** DAILY → 2026-11-05；WEEKLY → 2026-W45（ISO 週，週一開始）。 */
@@ -45,23 +47,27 @@ public class ChecklistService {
 
     // ---------- 工作項目 ----------
 
+    /** 總部帳號只看總部共用的項目；門市看總部共用＋自己店的。 */
     @Transactional(readOnly = true)
-    public List<ItemResponse> listItems(boolean includeInactive) {
-        var list = includeInactive ? items.findAllByOrderByFrequencyAscIdAsc()
-                                   : items.findByActiveTrueOrderByFrequencyAscIdAsc();
+    public List<ItemResponse> listItems(boolean includeInactive, String username) {
+        var actor = shiftStaff.actor(username);
+        var list = (includeInactive ? items.findVisible(actor.storeId()) : items.findActiveVisible(actor.storeId()));
+        if (actor.storeId() == null) list = list.stream().filter(i -> i.getStoreId() == null).toList();
         return list.stream().map(ItemResponse::from).toList();
     }
 
     public ItemResponse createItem(CreateItem request, String username) {
-        var manager = shiftStaff.requireManager(username);
+        var manager = shiftStaff.actor(username);
+        Long owner = stores.ownerForManaging(manager);
         int target = request.targetCount() == null ? 1 : request.targetCount();
-        var item = new ChecklistItem(request.name().trim(), request.frequency(), target, manager.id());
+        var item = new ChecklistItem(owner, request.name().trim(), request.frequency(), target, manager.id());
         return ItemResponse.from(items.saveAndFlush(item));
     }
 
     public ItemResponse updateItem(long itemId, UpdateItem request, String username) {
-        shiftStaff.requireManager(username);
-        var item = findItem(itemId);
+        var manager = shiftStaff.actor(username);
+        var item = items.findById(itemId).orElseThrow(() -> ApiException.missing("找不到這個工作項目"));
+        stores.requireOwner(item.getStoreId(), manager, "工作項目");
         item.setName(request.name().trim());
         item.setFrequency(request.frequency());
         item.setTargetCount(request.targetCount());
@@ -76,9 +82,10 @@ public class ChecklistService {
     @Transactional(readOnly = true)
     public List<BoardRow> board(LocalDate date) {
         var day = date == null ? LocalDate.now(clock) : date;
-        return items.findByActiveTrueOrderByFrequencyAscIdAsc().stream().map(item -> {
+        long store = stores.id();
+        return items.findActiveVisible(store).stream().map(item -> {
             String period = period(item.getFrequency(), day);
-            var done = records.findByItemIdAndPeriodOrderByDoneAtAsc(item.getId(), period)
+            var done = records.findByStoreIdAndItemIdAndPeriodOrderByDoneAtAsc(store, item.getId(), period)
                 .stream().map(this::toResponse).toList();
             return new BoardRow(item.getId(), item.getName(), item.getFrequency(), period,
                 item.getTargetCount(), done.size(), done.size() >= item.getTargetCount(), done);
@@ -101,7 +108,7 @@ public class ChecklistService {
         shiftStaff.requireActiveStaff(staffId);
         if (!shiftStaff.isOnDuty(staffId)) throw ApiException.conflict("目前不在班，請先在 POS 機打卡上班");
         var now = LocalDateTime.now(clock);
-        var record = new ChecklistRecord(item.getId(), staffId,
+        var record = new ChecklistRecord(stores.id(), item.getId(), staffId,
             period(item.getFrequency(), now.toLocalDate()), now);
         return toResponse(records.saveAndFlush(record));
     }
@@ -109,7 +116,7 @@ public class ChecklistService {
     /** 取消打勾：直接刪除該筆紀錄。個人帳號只能取消自己的。 */
     public void uncheck(long recordId, String username) {
         var actor = shiftStaff.actor(username);
-        var record = records.findById(recordId)
+        var record = records.findById(recordId).filter(r -> r.getStoreId().equals(stores.id()))
             .orElseThrow(() -> ApiException.missing("找不到這筆打勾紀錄"));
         if (!ShiftStaffService.isPos(actor) && !shiftStaff.isManager(actor) && !record.getStaffId().equals(actor.id()))
             throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "只能取消自己的紀錄");
@@ -118,8 +125,10 @@ public class ChecklistService {
 
     // ---------- 共用 ----------
 
+    /** 這間店看得到的項目（總部共用或自己店的）。 */
     private ChecklistItem findItem(long itemId) {
-        return items.findById(itemId).orElseThrow(() -> ApiException.missing("找不到這個工作項目"));
+        long store = stores.id();
+        return items.findById(itemId).filter(i -> i.getStoreId() == null || i.getStoreId() == store).orElseThrow(() -> ApiException.missing("找不到這個工作項目"));
     }
 
     private RecordResponse toResponse(ChecklistRecord r) {

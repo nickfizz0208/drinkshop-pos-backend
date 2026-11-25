@@ -30,47 +30,48 @@ public class DailyShiftService {
         this.shiftStaffRepo = shiftStaffRepo;
     }
 
-    public DailyShift openShift(LocalDate date, Long staffId, BigDecimal pettyCash, String rolesJson) {
-        if (shifts.existsById(date)) throw ApiException.conflict("今天已經開班，不可重複開班");
+    /** 每間店每天各自開班（052）。 */
+    public DailyShift openShift(long storeId, LocalDate date, Long staffId, BigDecimal pettyCash, String rolesJson) {
+        if (shifts.existsByStoreIdAndBusinessDate(storeId, date)) throw ApiException.conflict("今天已經開班，不可重複開班");
         var roles = json.parse(rolesJson == null ? "[]" : rolesJson);
         if (!roles.isArray()) throw ApiException.bad("排班內容必須是 JSON 陣列");
         DailyShift shift = new DailyShift();
-        shift.setBusinessDate(date); shift.setStatus("OPEN"); shift.setOpenedBy(staffId);
+        shift.setStoreId(storeId); shift.setBusinessDate(date); shift.setStatus("OPEN"); shift.setOpenedBy(staffId);
         shift.setOpenedAt(LocalDateTime.now(clock)); shift.setPettyCash(Money.checked(pettyCash));
         shift.setRolesJson(json.write(roles));
         return shifts.saveAndFlush(shift);
     }
 
-    public ShiftClosingSummaryResponse closeShift(LocalDate date, Long staffId, BigDecimal countedCash, String diffReason) {
-        return closeShift(date, staffId, countedCash, diffReason, false);
+    public ShiftClosingSummaryResponse closeShift(long storeId, LocalDate date, Long staffId, BigDecimal countedCash, String diffReason) {
+        return closeShift(storeId, date, staffId, countedCash, diffReason, false);
     }
 
-    public ShiftClosingSummaryResponse closeShiftFromPos(LocalDate date, Long staffId, BigDecimal countedCash, String diffReason) {
-        return closeShift(date, staffId, countedCash, diffReason, true);
+    public ShiftClosingSummaryResponse closeShiftFromPos(long storeId, LocalDate date, Long staffId, BigDecimal countedCash, String diffReason) {
+        return closeShift(storeId, date, staffId, countedCash, diffReason, true);
     }
 
-    private ShiftClosingSummaryResponse closeShift(LocalDate date, Long staffId, BigDecimal countedCash,
+    private ShiftClosingSummaryResponse closeShift(long storeId, LocalDate date, Long staffId, BigDecimal countedCash,
                                                    String diffReason, boolean requireOnDuty) {
         // 與 POS 建單、退款和原料報廢共用同一把班次鎖；等待中的交易醒來後要再確認 OPEN。
-        var rows = repo.rows("SELECT * FROM daily_shift WHERE business_date=? FOR UPDATE", date);
+        var rows = repo.rows("SELECT * FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", storeId, date);
         if (rows.isEmpty()) throw ApiException.conflict("今天還沒開班，不能關班");
         if (!"OPEN".equals(rows.getFirst().get("status"))) throw ApiException.conflict("今天已經關班，不可重複關班");
-        if (requireOnDuty && !shiftStaffRepo.existsByBusinessDateAndStaffIdAndClockOutAtIsNullAndClockOutSourceIsNull(date, staffId))
+        if (requireOnDuty && !shiftStaffRepo.existsByStoreIdAndBusinessDateAndStaffIdAndClockOutAtIsNullAndClockOutSourceIsNull(storeId, date, staffId))
             throw ApiException.conflict("關班人員目前不在班，請選擇在班人員或先打卡上班");
-        var shift = shifts.findById(date).orElseThrow();
+        var shift = shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow();
         var sales = repo.one("""
             SELECT COALESCE(SUM(i.qty*i.unit_price),0) AS revenue, COALESCE(SUM(i.qty),0) AS cups
             FROM order_item i JOIN pos_order o ON o.order_id=i.order_id
-            WHERE o.business_date=? AND i.status NOT IN ('CANCELLED','WASTED')
-            """, date);
+            WHERE o.store_id=? AND o.business_date=? AND i.status NOT IN ('CANCELLED','WASTED')
+            """, storeId, date);
         BigDecimal revenue = new BigDecimal(sales.get("revenue").toString());
         int cups = PosRepository.integer(sales, "cups");
         var receipts = new LinkedHashMap<String,BigDecimal>();
         // paid_amount 已扣原找零；再減退款，不能再加品項售價或把非現金付款算進錢櫃。
         for (var row : repo.rows("""
             SELECT payment, SUM(paid_amount-refunded_amount) AS net
-            FROM pos_order WHERE business_date=? AND payment IS NOT NULL GROUP BY payment
-            """, date)) receipts.put(row.get("payment").toString(), new BigDecimal(row.get("net").toString()));
+            FROM pos_order WHERE store_id=? AND business_date=? AND payment IS NOT NULL GROUP BY payment
+            """, storeId, date)) receipts.put(row.get("payment").toString(), new BigDecimal(row.get("net").toString()));
         BigDecimal expected = shift.getPettyCash().add(receipts.getOrDefault("CASH", Money.ZERO));
         BigDecimal counted = Money.checked(countedCash);
         BigDecimal difference = counted.subtract(expected);
@@ -78,7 +79,7 @@ public class DailyShiftService {
             throw ApiException.bad("現金" + (difference.signum()<0 ? "短少" : "溢收") + " $"
                 + difference.abs().stripTrailingZeros().toPlainString()
                 + "（應有 $" + expected.stripTrailingZeros().toPlainString() + "），請填寫差異原因");
-        var waste = wastage.getDailyWastageSummary(date);
+        var waste = wastage.getDailyWastageSummary(storeId, date);
         LocalDateTime closedAt = LocalDateTime.now(clock);
         shift.setStatus("CLOSED"); shift.setCups(cups); shift.setExpectedCash(expected);
         shift.setCountedCash(counted); shift.setDiffReason(diffReason); shift.setClosedBy(staffId);
@@ -87,7 +88,7 @@ public class DailyShiftService {
         shifts.saveAndFlush(shift);
 
         // 關班時強制所有在班人員打卡下班
-        for (var onDutyStaff : shiftStaffRepo.findByBusinessDateAndClockOutAtIsNullAndClockOutSourceIsNull(date)) {
+        for (var onDutyStaff : shiftStaffRepo.findByStoreIdAndBusinessDateAndClockOutAtIsNullAndClockOutSourceIsNull(storeId, date)) {
             onDutyStaff.setClockOutAt(closedAt);
             onDutyStaff.setClockOutSource("AUTO_SHIFT_CLOSE");
             shiftStaffRepo.save(onDutyStaff);
@@ -101,29 +102,30 @@ public class DailyShiftService {
 
     /**
      * 處理逾期未關班的歷史班次（如超過午夜 12 點未收班）：
-     * 自動結算並收班。個人工時由排班補登程序處理。
+     * 自動結算並收班。個人工時由排班補登程序處理。所有分店一起處理，每一筆照自己的分店算（052）。
      */
     public int closeOverdueShifts(LocalDate today) {
         var overdue = shifts.findByBusinessDateBeforeAndStatus(today, "OPEN");
         int count = 0;
         for (var shift : overdue) {
             LocalDate date = shift.getBusinessDate();
+            long storeId = shift.getStoreId();
             LocalDateTime midnight = date.atTime(23, 59, 59);
 
-            var locked = repo.rows("SELECT status FROM daily_shift WHERE business_date=? FOR UPDATE", date);
+            var locked = repo.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", storeId, date);
             if (locked.isEmpty() || !"OPEN".equals(locked.getFirst().get("status"))) continue;
             // 計算營收與收款
             var sales = repo.one("""
                 SELECT COALESCE(SUM(i.qty*i.unit_price),0) AS revenue, COALESCE(SUM(i.qty),0) AS cups
                 FROM order_item i JOIN pos_order o ON o.order_id=i.order_id
-                WHERE o.business_date=? AND i.status NOT IN ('CANCELLED','WASTED')
-                """, date);
+                WHERE o.store_id=? AND o.business_date=? AND i.status NOT IN ('CANCELLED','WASTED')
+                """, storeId, date);
             int cups = PosRepository.integer(sales, "cups");
             var receipts = new LinkedHashMap<String, BigDecimal>();
             for (var row : repo.rows("""
                 SELECT payment, SUM(paid_amount-refunded_amount) AS net
-                FROM pos_order WHERE business_date=? AND payment IS NOT NULL GROUP BY payment
-                """, date)) {
+                FROM pos_order WHERE store_id=? AND business_date=? AND payment IS NOT NULL GROUP BY payment
+                """, storeId, date)) {
                 receipts.put(row.get("payment").toString(), new BigDecimal(row.get("net").toString()));
             }
             BigDecimal expected = shift.getPettyCash().add(receipts.getOrDefault("CASH", Money.ZERO));
@@ -150,13 +152,13 @@ public class DailyShiftService {
      * 清掉關班結果（關班人員、時間、杯數、應有／清點現金、差異原因、各付款方式營收），
      * 開班人員、開班時間與零用金維持原本的。之後再關班會重新計算整天的營收與現金。
      */
-    public DailyShift reopenShift(LocalDate date) {
+    public DailyShift reopenShift(long storeId, LocalDate date) {
         // 與關班共用同一把班次鎖，避免同時關班又重開
-        var rows = repo.rows("SELECT status FROM daily_shift WHERE business_date=? FOR UPDATE", date);
+        var rows = repo.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", storeId, date);
         if (rows.isEmpty()) throw new IllegalStateException("營業日 [" + date + "] 還沒開班");
         if (!"CLOSED".equals(rows.getFirst().get("status")))
             throw new IllegalStateException("營業日 [" + date + "] 還在營業中");
-        var shift = shifts.findById(date).orElseThrow();
+        var shift = shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow();
         shift.setStatus("OPEN");
         shift.setClosedBy(null); shift.setClosedAt(null); shift.setCups(null);
         shift.setExpectedCash(null); shift.setCountedCash(null); shift.setDiffReason(null);
@@ -165,7 +167,7 @@ public class DailyShiftService {
     }
 
     @Transactional(readOnly = true)
-    public DailyShift getShift(LocalDate date) {
-        return shifts.findById(date).orElseThrow(() -> ApiException.missing("查無這個營業日的班次"));
+    public DailyShift getShift(long storeId, LocalDate date) {
+        return shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow(() -> ApiException.missing("查無這個營業日的班次"));
     }
 }

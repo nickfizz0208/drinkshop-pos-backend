@@ -52,8 +52,9 @@ public final class InventoryCountDtos {
      * 盤點類型（例如大盤、小盤）。allItems = true 時包含全部原料（之後新增的也包含），itemIds 為空；
      * 否則只盤 itemIds 列出的原料。
      */
+    /** shared（052）：true＝總部共用的盤點類型，店長不能改。 */
     public record CountType(long typeId, String name, InputMode inputMode, boolean allItems, boolean active,
-                            List<Long> itemIds, LocalDateTime updatedAt, String updatedByName) {}
+                            List<Long> itemIds, LocalDateTime updatedAt, String updatedByName, boolean shared) {}
 
     /** 新增／修改盤點類型（只限店長、總部）。修改時 active = false 即停用。 */
     public record SaveType(

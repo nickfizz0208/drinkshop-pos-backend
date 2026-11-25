@@ -85,14 +85,14 @@ public class NewModulesIntegrationTest {
         populator.execute(dataSource);
 
         // 新增具備合法密碼 hash 的測試員工
-        jdbc.update("INSERT INTO staff_account(staff_id, username, password_hash, name, level, active) " +
-                "VALUES (10, ?, ?, '門市 POS', 'POS', TRUE)",
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id, username, password_hash, name, level, active) " +
+                "VALUES (1,10, ?, ?, '門市 POS', 'POS', TRUE)",
                 TEST_USER, passwordEncoder.encode(TEST_PASS));
         // 開班人員：在職員工本人（POS 帳號不能當開班人員）
-        jdbc.update("INSERT INTO staff_account(staff_id, username, password_hash, name, level, active) " +
-                "VALUES (11, 'opener', ?, '開班店員', 'STAFF', TRUE)", passwordEncoder.encode(TEST_PASS));
-        jdbc.update("INSERT INTO staff_account(staff_id, username, password_hash, name, level, active) " +
-                "VALUES (12, 'left_staff', ?, '離職店員', 'STAFF', FALSE)", passwordEncoder.encode(TEST_PASS));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id, username, password_hash, name, level, active) " +
+                "VALUES (1,11, 'opener', ?, '開班店員', 'STAFF', TRUE)", passwordEncoder.encode(TEST_PASS));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id, username, password_hash, name, level, active) " +
+                "VALUES (1,12, 'left_staff', ?, '離職店員', 'STAFF', FALSE)", passwordEncoder.encode(TEST_PASS));
     }
 
     @Autowired com.example.drinkshop.repository.PosRepository pos;
@@ -101,9 +101,9 @@ public class NewModulesIntegrationTest {
     @Test
     void scheduledClockOutUsesPublishedEndAndKeepsUnmatchedPunchForReview() {
         var day = LocalDate.of(2026, 10, 28);
-        jdbc.update("INSERT INTO staff_schedule_published(work_date,staff_id,start_time,end_time) VALUES (?,?,?,?)",
+        jdbc.update("INSERT INTO staff_schedule_published(store_id,work_date,staff_id,start_time,end_time) VALUES (1,?,?,?,?)",
             day, 11L, java.time.LocalTime.of(22, 0), java.time.LocalTime.of(2, 0));
-        jdbc.update("INSERT INTO shift_staff(business_date,staff_id,clock_in_at) VALUES (?,?,?),(?,?,?),(?,?,?)",
+        jdbc.update("INSERT INTO shift_staff(store_id,business_date,staff_id,clock_in_at) VALUES (1,?,?,?),(1,?,?,?),(1,?,?,?)",
             day, 11L, day.atTime(21, 55), day, 10L, day.atTime(23, 0), day, 12L, day.atTime(3, 0));
         jdbc.update("""
             UPDATE daily_shift SET status='CLOSED', closed_by=11, closed_at=?, cups=0,
@@ -143,12 +143,12 @@ public class NewModulesIntegrationTest {
         jdbc.update("UPDATE staff_account SET active=TRUE, password_hash=? WHERE staff_id=2", passwordEncoder.encode(TEST_PASS));
         jdbc.update("UPDATE staff_account SET password_hash=? WHERE staff_id=11", passwordEncoder.encode(TEST_PASS));
         for (String date : new String[]{"2026-10-29", "2026-11-01"}) {
-            jdbc.update("INSERT INTO daily_shift(business_date,status,opened_by,opened_at,petty_cash,roles_json) VALUES (?,'OPEN',11,?,0,'[]')",
+            jdbc.update("INSERT INTO daily_shift(store_id,business_date,status,opened_by,opened_at,petty_cash,roles_json) VALUES (1,?,'OPEN',11,?,0,'[]')",
                 date, LocalDate.parse(date).atTime(8, 0));
         }
         for (String stamp : new String[]{"2026-10-28T09:00","2026-10-29T10:00","2026-10-29T08:00","2026-11-01T11:00"}) {
             var in = LocalDateTime.parse(stamp);
-            jdbc.update("INSERT INTO shift_staff(business_date,staff_id,clock_in_at,clock_out_at) VALUES (?,11,?,?)",
+            jdbc.update("INSERT INTO shift_staff(store_id,business_date,staff_id,clock_in_at,clock_out_at) VALUES (1,?,11,?,?)",
                 in.toLocalDate(), in, in.plusHours(1));
         }
         for (String path : new String[]{"mine", "monthly"}) {
@@ -347,7 +347,7 @@ public class NewModulesIntegrationTest {
     }
 
     private void insertClockIn(LocalDate businessDate, LocalDateTime clockInAt) {
-        jdbc.update("INSERT INTO shift_staff(business_date, staff_id, clock_in_at) VALUES (?, 11, ?)",
+        jdbc.update("INSERT INTO shift_staff(store_id,business_date, staff_id, clock_in_at) VALUES (1,?, 11, ?)",
                 businessDate, clockInAt);
     }
 

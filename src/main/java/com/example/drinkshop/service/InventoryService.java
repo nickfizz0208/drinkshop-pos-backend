@@ -6,6 +6,8 @@ import com.example.drinkshop.exception.InsufficientStockException;
 import com.example.drinkshop.exception.ResourceNotFoundException;
 import com.example.drinkshop.exception.ToppingUnavailableException;
 import com.example.drinkshop.repository.InventoryRepository;
+import com.example.drinkshop.repository.SaleStatusRepository;
+import com.example.drinkshop.repository.StoreStockRepository;
 import com.example.drinkshop.repository.ToppingRepository;
 import org.springframework.stereotype.Service;
 import java.time.Clock;
@@ -26,10 +28,13 @@ public class InventoryService {
     private final InventoryRepository inventoryRepository;
     private final ToppingRepository toppingRepository;
     private final Clock clock;
+    private final StoreStockRepository stock;
+    private final SaleStatusRepository sale;
 
-    public InventoryService(InventoryRepository inventoryRepository, ToppingRepository toppingRepository, Clock clock) {
+    public InventoryService(InventoryRepository inventoryRepository, ToppingRepository toppingRepository, Clock clock,
+                            StoreStockRepository stock, SaleStatusRepository sale) {
         this.inventoryRepository = inventoryRepository;
-        this.toppingRepository = toppingRepository; this.clock = clock;
+        this.toppingRepository = toppingRepository; this.clock = clock; this.stock = stock; this.sale = sale;
     }
 
     // ==========================================
@@ -37,73 +42,69 @@ public class InventoryService {
     // ==========================================
 
     /**
-     * 依原料編號查詢庫存明細
+     * 依原料編號查詢庫存明細（庫存是這間店的，052）
      */
     @Transactional(readOnly = true)
-    public Inventory getInventoryById(Long inventoryId) {
-        return inventoryRepository.findById(inventoryId)
-                .orElseThrow(() -> new ResourceNotFoundException("查無指定的原料庫存資料，ID: " + inventoryId));
+    public Inventory getInventoryById(long storeId, Long inventoryId) {
+        return stock.fill(storeId, inventoryRepository.findById(inventoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("查無指定的原料庫存資料，ID: " + inventoryId)));
     }
 
     /**
      * 查詢所有原料庫存清單
      */
     @Transactional(readOnly = true)
-    public List<Inventory> getAllInventories() {
-        return inventoryRepository.findAll();
+    public List<Inventory> getAllInventories(long storeId) {
+        return stock.fill(storeId, inventoryRepository.findAll());
     }
 
     /**
      * 查詢當前庫存低於安全水位的原料清單（低庫存警示）
      */
     @Transactional(readOnly = true)
-    public List<Inventory> getLowStockInventories() {
-        return inventoryRepository.findLowStockInventories();
+    public List<Inventory> getLowStockInventories(long storeId) {
+        return getAllInventories(storeId).stream().filter(i -> i.getBookQty().compareTo(i.getSafetyStock()) < 0).toList();
     }
 
     /**
      * 手動校正/更新原料帳面庫存數量 (bookQty)
      */
-    public Inventory updateStock(Long inventoryId, BigDecimal quantity) {
+    public Inventory updateStock(long storeId, Long inventoryId, BigDecimal quantity) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) < 0) {
             throw ApiException.bad("庫存數量不能為空或小於 0");
         }
-        Inventory inventory = inventoryRepository.findLocked(inventoryId)
-            .orElseThrow(() -> ApiException.missing("查無指定原料"));
-        inventory.setBookQty(quantity);
-        return inventoryRepository.save(inventory);
+        stock.lock(storeId, inventoryId);
+        stock.setBookQty(storeId, inventoryId, quantity);
+        return getInventoryById(storeId, inventoryId);
     }
 
     /**
      * 原料庫存扣減（下單、製作出庫或報廢損耗使用）
      */
-    public Inventory deductStock(Long inventoryId, BigDecimal amount) {
+    public Inventory deductStock(long storeId, Long inventoryId, BigDecimal amount) {
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw ApiException.bad("扣減數量必須大於 0");
         }
-        Inventory inventory = inventoryRepository.findLocked(inventoryId)
-            .orElseThrow(() -> ApiException.missing("查無指定原料"));
-        if (inventory.getBookQty().compareTo(amount) < 0) {
+        var current = stock.lock(storeId, inventoryId);
+        Inventory inventory = getInventoryById(storeId, inventoryId);
+        if (current.bookQty().compareTo(amount) < 0) {
             throw ApiException.conflict("原料 [" + inventory.getName() + "] 庫存不足！現有: "
-                    + inventory.getBookQty() + " " + inventory.getBaseUnit() + "，欲扣除: " + amount);
+                    + current.bookQty() + " " + inventory.getBaseUnit() + "，欲扣除: " + amount);
         }
-        inventory.setBookQty(inventory.getBookQty().subtract(amount));
-        return inventoryRepository.save(inventory);
+        stock.setBookQty(storeId, inventoryId, current.bookQty().subtract(amount));
+        return getInventoryById(storeId, inventoryId);
     }
 
     /**
      * 原料每日定期盤點回報
      */
-    public Inventory reportStock(Long inventoryId, BigDecimal reportedQty, Long staffId) {
+    public Inventory reportStock(long storeId, Long inventoryId, BigDecimal reportedQty, Long staffId) {
         if (reportedQty == null || reportedQty.compareTo(BigDecimal.ZERO) < 0) {
             throw ApiException.bad("回報數量不能為空或小於 0");
         }
-        Inventory inventory = inventoryRepository.findLocked(inventoryId)
-            .orElseThrow(() -> ApiException.missing("查無指定原料"));
-        inventory.setReportedQty(reportedQty);
-        inventory.setReportedBy(staffId);
-        inventory.setReportedAt(LocalDateTime.now(clock));
-        return inventoryRepository.save(inventory);
+        stock.lock(storeId, inventoryId);
+        stock.setReported(storeId, inventoryId, reportedQty, staffId, LocalDateTime.now(clock));
+        return getInventoryById(storeId, inventoryId);
     }
 
     // ==========================================
@@ -123,16 +124,19 @@ public class InventoryService {
      * 查詢所有在售中（開放加料）的配料清單
      */
     @Transactional(readOnly = true)
-    public List<Topping> getAvailableToppings() {
-        return toppingRepository.findByOnSale(true);
+    public List<Topping> getAvailableToppings(long storeId) {
+        return toppingRepository.findByOnSale(true).stream().filter(t -> !sale.toppingSelfStopped(storeId, t.getToppingId())).toList();
     }
 
     /**
      * 更新加料項目的在售狀態（上架 / 停售）
      */
-    public Topping updateToppingSaleStatus(Long toppingId, Boolean onSale) {
+    public Topping updateToppingSaleStatus(long storeId, Long toppingId, Boolean onSale) {
+        // 停售是各店的（052）：改這間店的 store_topping，主檔的 on_sale（總部上架）不動。回傳新物件，不改到 JPA 實體
         Topping topping = getToppingById(toppingId);
-        topping.setOnSale(onSale != null && onSale);
-        return toppingRepository.save(topping);
+        boolean value = onSale != null && onSale;
+        sale.setOnSale(SaleStatusRepository.Kind.TOPPING, storeId, toppingId, value);
+        return new Topping(topping.getToppingId(), topping.getName(), topping.getPrice(), topping.getInventoryId(), topping.getPrepId(),
+                value && Boolean.TRUE.equals(topping.getOnSale()));
     }
 }

@@ -63,8 +63,8 @@ class MemberApiTest {
         }
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"),new ClassPathResource("data-h2.sql")).execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'test_staff',?,'門市 POS','POS',TRUE)",passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (11,'test_manager',?,'測試店長','MANAGER',TRUE)",passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'test_staff',?,'門市 POS','POS',TRUE)",passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'test_manager',?,'測試店長','MANAGER',TRUE)",passwords.encode(PASSWORD));
     }
 
     private ResultActions as(String user,MockHttpServletRequestBuilder request) throws Exception {
@@ -82,7 +82,7 @@ class MemberApiTest {
         return as("test_staff",post("/api/orders").contentType("application/json").content(json.writeValueAsBytes(request)));
     }
     private void insertMember(String phone,String name) {
-        jdbc.update("INSERT INTO member(phone,name) VALUES (?,?)",phone,name);
+        jdbc.update("INSERT INTO member(store_id,phone,name) VALUES (1,?,?)",phone,name);
     }
 
     @Test void requiresLogin() throws Exception {
@@ -182,7 +182,7 @@ class MemberApiTest {
 
     @Test void temporaryRouteAndReverseUseValidatedCoordinates() throws Exception {
         var lat = new BigDecimal("22.6"); var lng = new BigDecimal("120.3");
-        when(here.route(lat, lng)).thenReturn(new HereService.RouteResult(1200, List.of("test-polyline")));
+        when(here.route(any(), eq(lat), eq(lng))).thenReturn(new HereService.RouteResult(1200, List.of("test-polyline")));
         when(here.reverse(lat, lng)).thenReturn("測試配送地址");
         as("test_staff", withJson(post("/api/route"), "{\"lat\":22.6,\"lng\":120.3}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.distanceM").value(1200))
@@ -193,22 +193,22 @@ class MemberApiTest {
             .andExpect(status().isBadRequest());
         as("test_staff", withJson(post("/api/geo/reverse"), "{\"lat\":22.6}"))
             .andExpect(status().isBadRequest());
-        verify(here, times(1)).route(lat, lng);
+        verify(here, times(1)).route(any(), eq(lat), eq(lng));
         verify(here, times(1)).reverse(lat, lng);
     }
 
     @Test void memberGeocodeIsSavedAndReusedForNextRoute() throws Exception {
         var lat = new BigDecimal("22.61"); var lng = new BigDecimal("120.31");
         jdbc.update("UPDATE member SET address='測試地址',lat=NULL,lng=NULL,geo_source=NULL WHERE phone='0900000001'");
-        when(here.geocode("測試地址")).thenReturn(new HereService.GeoResult(lat, lng, "測試門牌", true));
-        when(here.route(any(), any())).thenReturn(new HereService.RouteResult(1200, List.of()));
+        when(here.geocode(eq("測試地址"), any())).thenReturn(new HereService.GeoResult(lat, lng, "測試門牌", true));
+        when(here.route(any(), any(), any())).thenReturn(new HereService.RouteResult(1200, List.of()));
         as("test_staff", get("/api/members/0900000001/route")).andExpect(status().isOk())
             .andExpect(jsonPath("$.geoSource").value("GEOCODE"))
             .andExpect(jsonPath("$.needsReview").value(true));
         assertEquals("GEOCODE", jdbc.queryForObject("SELECT geo_source FROM member WHERE phone='0900000001'", String.class));
         as("test_staff", get("/api/members/0900000001/route")).andExpect(status().isOk());
-        verify(here, times(1)).geocode("測試地址");
-        verify(here, times(2)).route(any(), any());
+        verify(here, times(1)).geocode(eq("測試地址"), any());
+        verify(here, times(2)).route(any(), any(), any());
     }
 
     @Test void deliveryOrderKeepsAddressAndDistanceAfterMemberChanges() throws Exception {

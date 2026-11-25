@@ -97,12 +97,12 @@ public class ClosingWastageRegressionTest {
         jdbc.update("UPDATE daily_shift SET petty_cash=1000 WHERE business_date='2026-10-28'");
 
         // 新增具備合法密碼 hash 的測試員工
-        jdbc.update("INSERT INTO staff_account(staff_id, username, password_hash, name, level, active) " +
-                "VALUES (10, ?, ?, '測試店員', 'STAFF', TRUE)",
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id, username, password_hash, name, level, active) " +
+                "VALUES (1,10, ?, ?, '測試店員', 'STAFF', TRUE)",
                 TEST_USER, passwordEncoder.encode(TEST_PASS));
         // 門市 POS 共用帳號：開班／關班 API 只限這個帳號呼叫
-        jdbc.update("INSERT INTO staff_account(staff_id, username, password_hash, name, level, active) " +
-                "VALUES (20, ?, ?, '門市 POS', 'POS', TRUE)",
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id, username, password_hash, name, level, active) " +
+                "VALUES (1,20, ?, ?, '門市 POS', 'POS', TRUE)",
                 POS_USER, passwordEncoder.encode(TEST_PASS));
     }
 
@@ -133,7 +133,7 @@ public class ClosingWastageRegressionTest {
         create(null,true);
         orders.cancel(cash.get("order_id").asLong(),itemId(cash),
             new com.example.drinkshop.dto.OrderRequests.Cancel("測試退款",null,null,new BigDecimal("10")),TEST_USER);
-        var summary=shifts.closeShift(day,10L,new BigDecimal("1015"),null);
+        var summary=shifts.closeShift(1L,day,10L,new BigDecimal("1015"),null);
         org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("1015").compareTo(summary.expectedCash()));
         org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("50").compareTo(summary.totalRevenue()));
         var receipts=json.parse(jdbc.queryForObject("SELECT revenue_by_payment FROM daily_shift WHERE business_date=?",String.class,day));
@@ -141,18 +141,19 @@ public class ClosingWastageRegressionTest {
         org.junit.jupiter.api.Assertions.assertEquals(25,receipts.path("LINE_PAY").asInt());
     }
     @Test void rawWastageKeepsReasonCostSnapshotAndLeavesStockUntouched() throws Exception {
-        jdbc.update("UPDATE inventory SET unit_cost=2,reported_qty=99,reported_by=1,reported_at=CURRENT_TIMESTAMP WHERE inventory_id=1");
-        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class);
+        jdbc.update("UPDATE inventory SET unit_cost=2 WHERE inventory_id=1");
+        jdbc.update("UPDATE store_inventory SET reported_qty=99,reported_by=1,reported_at=CURRENT_TIMESTAMP WHERE store_id=1 AND inventory_id=1");
+        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class);
         raw("{\"inventoryId\":1,\"wastageQty\":3,\"reason\":\"測試打翻\"}");
         // 原料報廢只留紀錄，不扣帳面（帳面以盤點為準）
-        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class)));
-        org.junit.jupiter.api.Assertions.assertEquals(99,jdbc.queryForObject("SELECT reported_qty FROM inventory WHERE inventory_id=1",BigDecimal.class).intValue());
+        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class)));
+        org.junit.jupiter.api.Assertions.assertEquals(99,jdbc.queryForObject("SELECT reported_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class).intValue());
         jdbc.update("UPDATE inventory SET unit_cost=9 WHERE inventory_id=1");
-        var summary=wastes.getDailyWastageSummary(day);
+        var summary=wastes.getDailyWastageSummary(1L,day);
         org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("6").compareTo(summary.totalWastageCost()));
         org.junit.jupiter.api.Assertions.assertEquals("測試打翻",summary.rawMaterialWastages().get(0).reason());
         org.junit.jupiter.api.Assertions.assertEquals(10L,summary.rawMaterialWastages().get(0).reportedBy());
-        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("1000").compareTo(shifts.closeShift(day,10L,new BigDecimal("1000"),null).expectedCash()));
+        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("1000").compareTo(shifts.closeShift(1L,day,10L,new BigDecimal("1000"),null).expectedCash()));
     }
     @Test void madeItemWasteUpdatesParentWithoutSecondDeductionOrAutomaticRefund() throws Exception {
         var order=create(com.example.drinkshop.dto.OrderRequests.Payment.CASH,false); long id=itemId(order);
@@ -160,20 +161,20 @@ public class ClosingWastageRegressionTest {
         mockMvc.perform(post("/api/wastages/order-item/{itemId}", id).with(login(TEST_USER, TEST_PASS))
             .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"做錯\"}"))
             .andExpect(status().isForbidden());
-        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class);
+        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class);
         waste(id,"{\"reason\":\"做錯\"}").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WASTED"));
         waste(id,"{\"reason\":\"重試\"}").andExpect(status().isOk());
         org.junit.jupiter.api.Assertions.assertEquals(0,jdbc.queryForObject("SELECT total FROM pos_order WHERE order_id=?",BigDecimal.class,order.get("order_id").asLong()).signum());
         org.junit.jupiter.api.Assertions.assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM pos_order WHERE order_id=?",String.class,order.get("order_id").asLong()));
         org.junit.jupiter.api.Assertions.assertEquals(0,jdbc.queryForObject("SELECT refunded_amount FROM pos_order WHERE order_id=?",BigDecimal.class,order.get("order_id").asLong()).signum());
-        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class)));
+        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class)));
     }
     @Test void explicitRefundIsAppliedOnceAndClosedShiftRejectsFurtherWaste() throws Exception {
         var order=create(com.example.drinkshop.dto.OrderRequests.Payment.CASH,false); long id=itemId(order);
         orders.changeStatus(order.get("order_id").asLong(),id,com.example.drinkshop.dto.OrderRequests.ItemStatus.MAKING,TEST_USER);
         waste(id,"{\"reason\":\"退款報廢\",\"refundAmount\":10}").andExpect(status().isOk());
         waste(id,"{\"reason\":\"重試\",\"refundAmount\":10}").andExpect(status().isOk());
-        var close=shifts.closeShift(day,10L,new BigDecimal("1015"),null);
+        var close=shifts.closeShift(1L,day,10L,new BigDecimal("1015"),null);
         org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("1015").compareTo(close.expectedCash()));
         waste(id,"{\"reason\":\"關班後不可改\"}").andExpect(status().isConflict());
     }
@@ -190,7 +191,7 @@ public class ClosingWastageRegressionTest {
         var order=create(com.example.drinkshop.dto.OrderRequests.Payment.LINE_PAY,false); long id=itemId(order);
         orders.changeStatus(order.get("order_id").asLong(),id,com.example.drinkshop.dto.OrderRequests.ItemStatus.MAKING,TEST_USER);
         waste(id,"{\"reason\":\"做錯\"}").andExpect(status().isOk());
-        var summary=wastes.getDailyWastageSummary(day);
+        var summary=wastes.getDailyWastageSummary(1L,day);
         org.junit.jupiter.api.Assertions.assertTrue(summary.totalWastedCount() >= 1);
         org.junit.jupiter.api.Assertions.assertTrue(summary.costComplete());
         org.junit.jupiter.api.Assertions.assertEquals(0,BigDecimal.ZERO.compareTo(summary.totalWastageCost()));
@@ -210,7 +211,7 @@ public class ClosingWastageRegressionTest {
         mockMvc.perform(post("/api/daily-shifts/open").with(login(POS_USER,TEST_PASS))
             .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2027-05-20\",\"pettyCash\":0,\"staffId\":10}"))
             .andExpect(status().isCreated()).andExpect(jsonPath("$.openedBy").value(10));
-        jdbc.update("INSERT INTO shift_staff(business_date, staff_id, clock_in_at) VALUES ('2027-05-20', 10, ?)",
+        jdbc.update("INSERT INTO shift_staff(store_id,business_date, staff_id, clock_in_at) VALUES (1,'2027-05-20', 10, ?)",
             LocalDateTime.now(clock).minusHours(1));
         mockMvc.perform(post("/api/daily-shifts/close").with(login(POS_USER,TEST_PASS))
             .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2027-05-20\",\"countedCash\":0,\"staffId\":10}"))
@@ -218,27 +219,27 @@ public class ClosingWastageRegressionTest {
         org.junit.jupiter.api.Assertions.assertEquals(10L,jdbc.queryForObject("SELECT closed_by FROM daily_shift WHERE business_date='2027-05-20'",Long.class));
     }
     @Test void missingAuditTableRollsBackStockDeduction() {
-        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class);
+        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class);
         jdbc.execute("DROP TABLE raw_material_wastage");
         org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class,
-            () -> wastes.recordRawMaterialWastage(1L,BigDecimal.ONE,"測試",10L));
-        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class)));
+            () -> wastes.recordRawMaterialWastage(1L,1L,BigDecimal.ONE,"測試",10L));
+        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class)));
     }
     @Test void cashDifferenceNeedsReasonAndFailedClosingDoesNotCloseShift() throws Exception {
-        jdbc.update("INSERT INTO shift_staff(business_date, staff_id, clock_in_at) VALUES ('2026-10-28', 10, ?)",
+        jdbc.update("INSERT INTO shift_staff(store_id,business_date, staff_id, clock_in_at) VALUES (1,'2026-10-28', 10, ?)",
             LocalDateTime.now(clock).minusHours(1));
         mockMvc.perform(post("/api/daily-shifts/close").with(login(POS_USER,TEST_PASS))
             .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"2026-10-28\",\"countedCash\":999,\"staffId\":10}"))
             .andExpect(status().isBadRequest());
-        org.junit.jupiter.api.Assertions.assertEquals("OPEN",shifts.getShift(day).getStatus());
+        org.junit.jupiter.api.Assertions.assertEquals("OPEN",shifts.getShift(1L,day).getStatus());
     }
     @Test void rawWasteAfterClosingIsRejectedAndDoesNotDeduct() throws Exception {
-        shifts.closeShift(day,10L,new BigDecimal("1000"),null);
-        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class);
+        shifts.closeShift(1L,day,10L,new BigDecimal("1000"),null);
+        BigDecimal before=jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class);
         mockMvc.perform(post("/api/wastages/raw-material").with(login(TEST_USER,TEST_PASS))
             .contentType(MediaType.APPLICATION_JSON).content("{\"inventoryId\":1,\"wastageQty\":1,\"reason\":\"測試\"}"))
             .andExpect(status().isConflict());
-        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class)));
+        org.junit.jupiter.api.Assertions.assertEquals(0,before.compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class)));
     }
 
     @Test void closingWaitsForCheckoutUsingTheSameShiftLock() throws Exception {
@@ -251,7 +252,7 @@ public class ClosingWastageRegressionTest {
                 jdbc.queryForMap("SELECT * FROM daily_shift WHERE business_date=? FOR UPDATE",day);
                 var future=executor.submit(() -> {
                     entered.countDown();
-                    return shifts.closeShift(day,10L,new BigDecimal("1025"),null);
+                    return shifts.closeShift(1L,day,10L,new BigDecimal("1025"),null);
                 });
                 try {
                     org.junit.jupiter.api.Assertions.assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS));
@@ -269,7 +270,7 @@ public class ClosingWastageRegressionTest {
         var service=new com.example.drinkshop.service.WastageService(inventory,null,null,null,null,
             java.time.Clock.systemUTC(),false);
         var error=org.junit.jupiter.api.Assertions.assertThrows(com.example.drinkshop.exception.ApiException.class,
-            () -> service.recordRawMaterialWastage(1L,BigDecimal.ONE,"測試",10L));
+            () -> service.recordRawMaterialWastage(1L,1L,BigDecimal.ONE,"測試",10L));
         org.junit.jupiter.api.Assertions.assertEquals(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,error.status);
         org.mockito.Mockito.verifyNoInteractions(inventory);
     }
@@ -279,7 +280,7 @@ public class ClosingWastageRegressionTest {
         create(com.example.drinkshop.dto.OrderRequests.Payment.CREDIT_CARD,false);
         orders.cancel(cash.get("order_id").asLong(),itemId(cash),
             new com.example.drinkshop.dto.OrderRequests.Cancel("全額退款",null,null,new BigDecimal("25")),TEST_USER);
-        var result=shifts.closeShift(day,10L,new BigDecimal("1000"),null);
+        var result=shifts.closeShift(1L,day,10L,new BigDecimal("1000"),null);
         org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("1000").compareTo(result.expectedCash()));
         org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("25").compareTo(result.totalRevenue()));
     }
@@ -287,8 +288,8 @@ public class ClosingWastageRegressionTest {
     @Test void businessDateIsUsedEvenWhenItemTimestampFallsOnAnotherDay() throws Exception {
         var order=create(com.example.drinkshop.dto.OrderRequests.Payment.LINE_PAY,false); long id=itemId(order);
         jdbc.update("UPDATE order_item SET created_at='2020-01-01 12:00:00' WHERE item_id=?",id);
-        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("25").compareTo(shifts.closeShift(day,10L,new BigDecimal("1000"),null).totalRevenue()));
-        org.junit.jupiter.api.Assertions.assertEquals(1,shifts.getShift(day).getCups());
+        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("25").compareTo(shifts.closeShift(1L,day,10L,new BigDecimal("1000"),null).totalRevenue()));
+        org.junit.jupiter.api.Assertions.assertEquals(1,shifts.getShift(1L,day).getCups());
     }
 
     @Test void excessiveRefundRollsBackStatusAndMoney() throws Exception {
@@ -302,18 +303,19 @@ public class ClosingWastageRegressionTest {
     @org.junit.jupiter.api.RepeatedTest(3)
     void rawWastageIsRecordedEvenWhenBookStockIsLower() throws Exception {
         // 帳面只有 3，同時登記兩筆各 2：兩筆都要記錄，帳面不變
-        jdbc.update("UPDATE inventory SET book_qty=3,unit_cost=2 WHERE inventory_id=1");
-        wastes.recordRawMaterialWastage(1L,new BigDecimal("2"),"同時報廢測試",10L);
-        wastes.recordRawMaterialWastage(1L,new BigDecimal("2"),"同時報廢測試",10L);
+        jdbc.update("UPDATE inventory SET unit_cost=2 WHERE inventory_id=1");
+        jdbc.update("UPDATE store_inventory SET book_qty=3 WHERE store_id=1 AND inventory_id=1");
+        wastes.recordRawMaterialWastage(1L,1L,new BigDecimal("2"),"同時報廢測試",10L);
+        wastes.recordRawMaterialWastage(1L,1L,new BigDecimal("2"),"同時報廢測試",10L);
         org.junit.jupiter.api.Assertions.assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM raw_material_wastage",Integer.class));
-        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("8").compareTo(wastes.getDailyWastageSummary(day).totalWastageCost()));
-        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("3").compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class)));
+        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("8").compareTo(wastes.getDailyWastageSummary(1L,day).totalWastageCost()));
+        org.junit.jupiter.api.Assertions.assertEquals(0,new BigDecimal("3").compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class)));
     }
 
     @org.junit.jupiter.api.RepeatedTest(3)
     void concurrentInventoryDeductionsDoNotOverwriteEachOther() throws Exception {
-        jdbc.update("UPDATE inventory SET book_qty=3 WHERE inventory_id=1");
-        runTwoDeductions(() -> inventoryService.deductStock(1L,new BigDecimal("2")));
+        jdbc.update("UPDATE store_inventory SET book_qty=3 WHERE store_id=1 AND inventory_id=1");
+        runTwoDeductions(() -> inventoryService.deductStock(1L,1L,new BigDecimal("2")));
     }
 
     private void runTwoDeductions(java.lang.Runnable operation) throws Exception {
@@ -333,7 +335,7 @@ public class ClosingWastageRegressionTest {
             org.junit.jupiter.api.Assertions.assertTrue(ready.await(5,java.util.concurrent.TimeUnit.SECONDS)); start.countDown();
             int success=0; for(var job:jobs) if(job.get(10,java.util.concurrent.TimeUnit.SECONDS)) success++;
             org.junit.jupiter.api.Assertions.assertEquals(1,success);
-            org.junit.jupiter.api.Assertions.assertEquals(0,BigDecimal.ONE.compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1",BigDecimal.class)));
+            org.junit.jupiter.api.Assertions.assertEquals(0,BigDecimal.ONE.compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class)));
         } finally { start.countDown(); executor.shutdownNow(); }
     }
 }

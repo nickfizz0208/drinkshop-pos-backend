@@ -51,10 +51,10 @@ class InventoryCountTypeApiTest {
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"), new ClassPathResource("data-h2.sql"))
                 .execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'t_staff',?,'盤點員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (11,'t_manager',?,'店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (12,'t_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("UPDATE inventory SET book_qty=100 WHERE inventory_id IN (1,3,5)");
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'t_staff',?,'盤點員工','STAFF',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'t_manager',?,'店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'t_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("UPDATE store_inventory SET book_qty=100 WHERE store_id=1 AND inventory_id IN (1,3,5)");
     }
 
     private ResultActions as(String user, MockHttpServletRequestBuilder request) throws Exception {
@@ -109,7 +109,7 @@ class InventoryCountTypeApiTest {
                 .andExpect(jsonPath("$[0].inputMode").value("PACK_ONLY"))
                 .andExpect(jsonPath("$[0].diffQty").value(50.0));
         // 小盤也覆蓋帳面
-        assertEquals(0, new BigDecimal("150").compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1", BigDecimal.class)));
+        assertEquals(0, new BigDecimal("150").compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1", BigDecimal.class)));
         // 大盤（全部原料、箱數＋零散）：零頭可以
         count(1, "{\"inventoryId\":1,\"countedQty\":160},{\"inventoryId\":3,\"countedQty\":99}").andExpect(status().isCreated())
                 .andExpect(jsonPath("$[0].typeName").value("大盤"));

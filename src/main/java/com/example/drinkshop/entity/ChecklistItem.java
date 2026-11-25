@@ -13,6 +13,10 @@ public class ChecklistItem {
     @Column(name = "item_id")
     private Long id;
 
+    // 分店（052）：null＝總部共用，有值＝這間店自己的
+    @Column(name = "store_id", updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
     @Column(nullable = false, length = 50)
     private String name;
 
@@ -38,8 +42,8 @@ public class ChecklistItem {
 
     protected ChecklistItem() {}
 
-    public ChecklistItem(String name, Frequency frequency, int targetCount, Long createdBy) {
-        this.name = name; this.frequency = frequency; this.targetCount = targetCount; this.createdBy = createdBy;
+    public ChecklistItem(Long storeId, String name, Frequency frequency, int targetCount, Long createdBy) {
+        this.storeId = storeId; this.name = name; this.frequency = frequency; this.targetCount = targetCount; this.createdBy = createdBy;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;
     }

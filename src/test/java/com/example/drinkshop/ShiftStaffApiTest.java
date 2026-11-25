@@ -47,16 +47,16 @@ class ShiftStaffApiTest {
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"), new ClassPathResource("data-h2.sql"))
                 .execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'s_staff',?,'測試員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (11,'s_manager',?,'測試店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (12,'s_left',?,'離職員工','STAFF',FALSE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (13,'s_other',?,'其他員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (14,'s_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'s_staff',?,'測試員工','STAFF',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'s_manager',?,'測試店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'s_left',?,'離職員工','STAFF',FALSE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,13,'s_other',?,'其他員工','STAFF',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,14,'s_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
     }
 
     private void openToday() {
         var now = LocalDateTime.now(ZoneId.of("Asia/Taipei"));
-        jdbc.update("INSERT INTO daily_shift(business_date,status,opened_by,opened_at,petty_cash,roles_json) VALUES (?,'OPEN',11,?,2000,'[]')", now.toLocalDate(), now);
+        jdbc.update("INSERT INTO daily_shift(store_id,business_date,status,opened_by,opened_at,petty_cash,roles_json) VALUES (1,?,'OPEN',11,?,2000,'[]')", now.toLocalDate(), now);
     }
 
     private org.springframework.test.web.servlet.ResultActions clock(String action, long staffId) throws Exception {

@@ -50,8 +50,8 @@ class ScheduleApiTest {
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"), new ClassPathResource("data-h2.sql"))
                 .execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'p_staff',?,'測試員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (11,'p_manager',?,'測試店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'p_staff',?,'測試員工','STAFF',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'p_manager',?,'測試店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
     }
 
     private ResultActions asManager(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder b, String json) throws Exception {

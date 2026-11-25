@@ -40,8 +40,8 @@ class HqDetailApiTest {
         }
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"),new ClassPathResource("data-h2.sql")).execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (40,'h_hq',?,'總部','HQ',TRUE)",passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (41,'h_mgr',?,'店長','MANAGER',TRUE)",passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (NULL,40,'h_hq',?,'總部','HQ',TRUE)",passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,41,'h_mgr',?,'店長','MANAGER',TRUE)",passwords.encode(PASSWORD));
     }
 
     @Test
@@ -127,5 +127,70 @@ class HqDetailApiTest {
         mvc.perform(get("/api/hq-reports/details?from=2026-01-01&to=2026-12-31").with(login("h_hq",PASSWORD))).andExpect(status().isBadRequest());
         mvc.perform(get("/api/hq-reports/details?size=XL").with(login("h_hq",PASSWORD))).andExpect(status().isBadRequest());
         mvc.perform(get("/api/hq-reports/details").with(login("h_mgr",PASSWORD))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void reportListsEveryStoreSideBySide() throws Exception {
+        jdbc.update("INSERT INTO store(store_id,code,name,city) VALUES (2,'TS','測試店','台北市')");
+        jdbc.update("INSERT INTO store(store_id,code,name) VALUES (3,'NC','沒縣市店')");
+        // 分店清單：依區域（北部→南部→未設定）排，台→臺
+        mvc.perform(get("/api/hq-reports/stores").with(login("h_hq",PASSWORD)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].storeId").value(2))
+            .andExpect(jsonPath("$[0].city").value("臺北市"))
+            .andExpect(jsonPath("$[0].region").value("北部"))
+            .andExpect(jsonPath("$[1].city").value("高雄市"))
+            .andExpect(jsonPath("$[1].region").value("南部"))
+            .andExpect(jsonPath("$[2].region").value("未設定"));
+        // 區域、縣市篩選：storeIds 給多間店
+        mvc.perform(get("/api/hq-reports?mode=day&date=2026-10-28&storeIds=1,2").with(login("h_hq",PASSWORD)))
+            .andExpect(jsonPath("$.byStore.length()").value(2))
+            .andExpect(jsonPath("$.summary.revenue").value(185.0));
+        mvc.perform(get("/api/hq-reports/details?from=2026-10-28&to=2026-10-28&storeIds=2,3").with(login("h_hq",PASSWORD)))
+            .andExpect(jsonPath("$.totalCups").value(0));
+        mvc.perform(get("/api/hq-reports?mode=day&date=2026-10-28").with(login("h_hq",PASSWORD)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.byStore.length()").value(3))
+            .andExpect(jsonPath("$.byStore[0].storeId").value(1))
+            .andExpect(jsonPath("$.byStore[0].region").value("南部"))
+            .andExpect(jsonPath("$.byStore[0].revenue").value(185.0))
+            .andExpect(jsonPath("$.byStore[0].totalCups").value(4))
+            .andExpect(jsonPath("$.byStore[1].storeName").value("測試店"))
+            .andExpect(jsonPath("$.byStore[1].city").value("臺北市"))
+            .andExpect(jsonPath("$.byStore[1].revenue").value(0))
+            .andExpect(jsonPath("$.byStore[1].orderCount").value(0))
+            .andExpect(jsonPath("$.summary.revenue").value(185.0));
+        mvc.perform(get("/api/hq-reports?mode=day&date=2026-10-28&storeId=2").with(login("h_hq",PASSWORD)))
+            .andExpect(jsonPath("$.byStore.length()").value(1))
+            .andExpect(jsonPath("$.summary.revenue").value(0));
+        mvc.perform(get("/api/hq-reports?mode=day&date=2026-10-28").with(login("h_mgr",PASSWORD)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void reportSupportsDateRange() throws Exception {
+        mvc.perform(get("/api/hq-reports?mode=range&from=2026-10-27&to=2026-10-29").with(login("h_hq",PASSWORD)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.mode").value("range"))
+            .andExpect(jsonPath("$.from").value("2026-10-27"))
+            .andExpect(jsonPath("$.to").value("2026-10-29"))
+            .andExpect(jsonPath("$.summary.revenue").value(185.0))
+            .andExpect(jsonPath("$.trend.length()").value(1))
+            .andExpect(jsonPath("$.trend[0].label").value("10/28"));
+        // 只有一天：走勢圖改成各時段
+        mvc.perform(get("/api/hq-reports?mode=range&from=2026-10-28&to=2026-10-28").with(login("h_hq",PASSWORD)))
+            .andExpect(jsonPath("$.trend[0].label").value("10:00"));
+        // 跨年：日期加年份
+        mvc.perform(get("/api/hq-reports?mode=range&from=2025-12-30&to=2026-01-02").with(login("h_hq",PASSWORD)))
+            .andExpect(status().isOk());
+        mvc.perform(get("/api/hq-reports?mode=range&from=2026-10-29&to=2026-10-28").with(login("h_hq",PASSWORD)))
+            .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/hq-reports?mode=range&from=2026-01-01&to=2026-12-31").with(login("h_hq",PASSWORD)))
+            .andExpect(status().isBadRequest());
+        // 月模式照舊
+        mvc.perform(get("/api/hq-reports?mode=month&year=2026&month=10").with(login("h_hq",PASSWORD)))
+            .andExpect(jsonPath("$.from").value("2026-10-01"))
+            .andExpect(jsonPath("$.to").value("2026-10-31"))
+            .andExpect(jsonPath("$.summary.revenue").value(185.0));
     }
 }

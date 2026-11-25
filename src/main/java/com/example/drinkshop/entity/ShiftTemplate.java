@@ -10,6 +10,10 @@ public class ShiftTemplate {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "template_id")
     private Long id;
+    // 分店（052）：null＝總部共用，有值＝這間店自己的
+    @Column(name = "store_id", updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
     @Column(nullable = false, length = 20)
     private String name;
     @Column(name = "start_time", nullable = false)
@@ -20,8 +24,8 @@ public class ShiftTemplate {
     private boolean active = true;
 
     protected ShiftTemplate() {}
-    public ShiftTemplate(String name, LocalTime startTime, LocalTime endTime) {
-        this.name = name; this.startTime = startTime; this.endTime = endTime;
+    public ShiftTemplate(Long storeId, String name, LocalTime startTime, LocalTime endTime) {
+        this.storeId = storeId; this.name = name; this.startTime = startTime; this.endTime = endTime;
     }
 
     public Long getId() { return id; }

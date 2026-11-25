@@ -8,8 +8,14 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "schedule_week")
 public class ScheduleWeek {
-    @Id
-    @Column(name = "week_start")
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "week_id")
+    private Long weekId;
+    // 分店（052）
+    @Column(name = "store_id", nullable = false, updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
+    @Column(name = "week_start", nullable = false, updatable = false)
     private LocalDate weekStart;
     @Column(name = "published_by", nullable = false)
     private Long publishedBy;
@@ -19,7 +25,7 @@ public class ScheduleWeek {
     private boolean modifiedAfterPublish;
 
     protected ScheduleWeek() {}
-    public ScheduleWeek(LocalDate weekStart) { this.weekStart = weekStart; }
+    public ScheduleWeek(Long storeId, LocalDate weekStart) { this.storeId = storeId; this.weekStart = weekStart; }
 
     public LocalDate getWeekStart() { return weekStart; }
     public Long getPublishedBy() { return publishedBy; }

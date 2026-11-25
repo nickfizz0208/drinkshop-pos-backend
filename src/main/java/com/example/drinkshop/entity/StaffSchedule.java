@@ -12,6 +12,10 @@ public class StaffSchedule {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "schedule_id")
     private Long id;
+    // 分店（052）
+    @Column(name = "store_id", nullable = false, updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
     @Column(name = "work_date", nullable = false)
     private LocalDate workDate;
     @Column(name = "staff_id", nullable = false)
@@ -34,9 +38,9 @@ public class StaffSchedule {
     private LocalDateTime updatedAt;
 
     protected StaffSchedule() {}
-    public StaffSchedule(LocalDate workDate, Long staffId, Long templateId, LocalTime startTime, LocalTime endTime,
+    public StaffSchedule(Long storeId, LocalDate workDate, Long staffId, Long templateId, LocalTime startTime, LocalTime endTime,
                          String note, Long createdBy, LocalDateTime updatedAt) {
-        this.workDate = workDate; this.staffId = staffId; this.templateId = templateId;
+        this.storeId = storeId; this.workDate = workDate; this.staffId = staffId; this.templateId = templateId;
         this.startTime = startTime; this.endTime = endTime; this.note = note;
         this.createdBy = createdBy; this.updatedAt = updatedAt;
     }

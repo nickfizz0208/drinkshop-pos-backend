@@ -12,9 +12,18 @@ import java.time.LocalDateTime;
 @Table(name = "daily_shift")
 public class DailyShift {
 
-    // 營業日期（主鍵）
-    @Id
-    @Column(name = "business_date")
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "shift_id")
+    private Long shiftId;
+
+    // 分店（052）
+    @Column(name = "store_id", nullable = false, updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
+    public void setStoreId(Long storeId) { this.storeId = storeId; }
+
+    // 營業日期（同一間店一天一筆）
+    @Column(name = "business_date", nullable = false, updatable = false)
     private LocalDate businessDate;
 
     // 班次狀態（OPEN: 開班中, CLOSED: 已結班）

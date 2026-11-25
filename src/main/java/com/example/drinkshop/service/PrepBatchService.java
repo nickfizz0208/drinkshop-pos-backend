@@ -17,12 +17,14 @@ import java.util.*;
  * 備料（050、051）：登記誰做了什麼半成品、幾份，以及剩下的半成品倒掉幾份。
  * POS 共用帳號登記時要選是誰（在職員工）；個人帳號登記時記成自己。
  * 只做紀錄：沒有半成品庫存、不扣原料帳面。做半成品用掉的原料由物料消耗報表照材料用量計算（ConsumptionController）。
+ * 分店（052）：紀錄各店分開；選的人也必須是這間店的員工。
  */
 @Service
 public class PrepBatchService {
     private final PosRepository repo;
     private final Clock clock;
-    public PrepBatchService(PosRepository repo, Clock clock) { this.repo = repo; this.clock = clock; }
+    private final CurrentStore stores;
+    public PrepBatchService(PosRepository repo, Clock clock, CurrentStore stores) { this.repo = repo; this.clock = clock; this.stores = stores; }
 
     @Transactional(readOnly = true)
     public List<PrepOption> preps() {
@@ -35,35 +37,38 @@ public class PrepBatchService {
     @Transactional(readOnly = true)
     public Day day(LocalDate date) {
         LocalDate target = date == null ? LocalDate.now(clock) : date;
-        var rows = repo.rows(SELECT_BATCH + " WHERE b.business_date = ? ORDER BY b.made_at DESC, b.batch_id DESC", target)
+        long store = stores.id();
+        var rows = repo.rows(SELECT_BATCH + " WHERE b.store_id = ? AND b.business_date = ? ORDER BY b.made_at DESC, b.batch_id DESC", store, target)
             .stream().map(PrepBatchService::row).toList();
-        var wastes = repo.rows(SELECT_WASTE + " WHERE w.business_date = ? ORDER BY w.wasted_at DESC, w.waste_id DESC", target)
+        var wastes = repo.rows(SELECT_WASTE + " WHERE w.store_id = ? AND w.business_date = ? ORDER BY w.wasted_at DESC, w.waste_id DESC", store, target)
             .stream().map(PrepBatchService::wasteRow).toList();
-        return new Day(target.toString(), rows, wastes, summary(target, rows, wastes));
+        return new Day(target.toString(), rows, wastes, summary(store, target, rows, wastes));
     }
 
     @Transactional
     public Row create(Create request, Staff current) {
         requirePrep(request.prepId());
-        long madeBy = who(request.madeBy(), current, "請選擇是誰做的");
+        long store = stores.id();
+        long madeBy = who(store, request.madeBy(), current, "請選擇是誰做的");
         String note = request.note() == null || request.note().isBlank() ? null : request.note().trim();
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
         long id = repo.insert("batch_id", """
-            INSERT INTO prep_batch(business_date, prep_id, qty, made_by, recorded_by, made_at, note)
-            VALUES (?,?,?,?,?,?,?)
-            """, now.toLocalDate(), request.prepId(), request.qty(), madeBy, current.id(), now, note);
+            INSERT INTO prep_batch(store_id, business_date, prep_id, qty, made_by, recorded_by, made_at, note)
+            VALUES (?,?,?,?,?,?,?,?)
+            """, store, now.toLocalDate(), request.prepId(), request.qty(), madeBy, current.id(), now, note);
         return row(repo.one(SELECT_BATCH + " WHERE b.batch_id = ?", id));
     }
 
     @Transactional
     public WasteRow createWaste(WasteCreate request, Staff current) {
         requirePrep(request.prepId());
-        long wastedBy = who(request.wastedBy(), current, "請選擇是誰處理的");
+        long store = stores.id();
+        long wastedBy = who(store, request.wastedBy(), current, "請選擇是誰處理的");
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
         long id = repo.insert("waste_id", """
-            INSERT INTO prep_waste(business_date, prep_id, qty, wasted_by, recorded_by, wasted_at, note)
-            VALUES (?,?,?,?,?,?,?)
-            """, now.toLocalDate(), request.prepId(), request.qty(), wastedBy, current.id(), now, request.note().trim());
+            INSERT INTO prep_waste(store_id, business_date, prep_id, qty, wasted_by, recorded_by, wasted_at, note)
+            VALUES (?,?,?,?,?,?,?,?)
+            """, store, now.toLocalDate(), request.prepId(), request.qty(), wastedBy, current.id(), now, request.note().trim());
         return wasteRow(repo.one(SELECT_WASTE + " WHERE w.waste_id = ?", id));
     }
 
@@ -73,16 +78,16 @@ public class PrepBatchService {
     }
 
     /** POS 機登記：要選人，只能選在職員工（POS 共用帳號不是真人）；個人帳號登記：記成自己。 */
-    private long who(Long picked, Staff current, String missing) {
+    private long who(long store, Long picked, Staff current, String missing) {
         if (!"POS".equals(current.level())) return current.id();
         if (picked == null) throw ApiException.bad(missing);
-        if (repo.rows("SELECT staff_id FROM staff_account WHERE staff_id = ? AND active = TRUE AND level <> 'POS'", picked).isEmpty())
+        if (repo.rows("SELECT staff_id FROM staff_account WHERE staff_id = ? AND store_id = ? AND active = TRUE AND level <> 'POS'", picked, store).isEmpty())
             throw ApiException.bad("要選在職員工");
         return picked;
     }
 
     /** 訂單用掉的半成品份數（飲品配方＋加料；取消的不算），加上當天做了、倒掉的份數。 */
-    private List<Summary> summary(LocalDate date, List<Row> rows, List<WasteRow> wastes) {
+    private List<Summary> summary(long store, LocalDate date, List<Row> rows, List<WasteRow> wastes) {
         Map<Long, BigDecimal> made = new HashMap<>(), used = new HashMap<>(), wasted = new HashMap<>();
         for (var r : rows) made.merge(r.prepId(), r.qty(), BigDecimal::add);
         for (var w : wastes) wasted.merge(w.prepId(), w.qty(), BigDecimal::add);
@@ -91,7 +96,7 @@ public class PrepBatchService {
               FROM pos_order o
               JOIN order_item oi ON oi.order_id = o.order_id
               JOIN product_recipe pr ON pr.product_id = oi.product_id
-             WHERE o.business_date = ? AND o.status <> 'CANCELLED' AND oi.status <> 'CANCELLED' AND pr.prep_id IS NOT NULL
+             WHERE o.store_id = ? AND o.business_date = ? AND o.status <> 'CANCELLED' AND oi.status <> 'CANCELLED' AND pr.prep_id IS NOT NULL
              GROUP BY pr.prep_id
             UNION ALL
             SELECT t.prep_id, SUM(oi.qty * oit.qty) AS qty
@@ -99,9 +104,9 @@ public class PrepBatchService {
               JOIN order_item oi ON oi.order_id = o.order_id
               JOIN order_item_topping oit ON oit.item_id = oi.item_id
               JOIN topping t ON t.topping_id = oit.topping_id
-             WHERE o.business_date = ? AND o.status <> 'CANCELLED' AND oi.status <> 'CANCELLED' AND t.prep_id IS NOT NULL
+             WHERE o.store_id = ? AND o.business_date = ? AND o.status <> 'CANCELLED' AND oi.status <> 'CANCELLED' AND t.prep_id IS NOT NULL
              GROUP BY t.prep_id
-            """, date, date)) {
+            """, store, date, store, date)) {
             used.merge(PosRepository.number(r, "prep_id"), new BigDecimal(r.get("qty").toString()), BigDecimal::add);
         }
         var out = new ArrayList<Summary>();

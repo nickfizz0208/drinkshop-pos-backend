@@ -208,5 +208,8 @@ MySQL DDL 不支援整批回滾；若遇到非預期的部分升級狀態，腳�
 
 ## 總部報表細項
 
-- `GET /api/hq-reports/details?from=YYYY-MM-DD&to=YYYY-MM-DD&category=&source=&size=`（只限 HQ）：飲品、冷熱、甜度統計。不給日期＝今天，最多 92 天；只算有效的杯（訂單沒取消、品項不是取消或報廢）。
+- `GET /api/hq-reports?mode=day|month|range&date=&year=&month=&from=&to=&storeId=&storeIds=`（只限 HQ）：總覽報表。`mode=range` 用 `from`～`to`（含頭尾，最多 92 天；只有一天時走勢圖是各時段，跨年時日期標籤加年份）；回應都會帶實際期間 `from`、`to`。`storeId`／`storeIds`（逗號分隔）都不給＝全部分店合計。回應的 `byStore` 列出同期間每間分店的 `revenue`、`orderCount`、`totalCups`、`wastedCups`、`rawWastageCost`（依營收由高到低，沒有營業的分店也列出、數字為 0；有給 `storeId` 時只有那間）。
+- `GET /api/hq-reports/stores`（只限 HQ）：分店清單（`storeId`、`code`、`name`、`active`），給報表篩選用。
+- 總部分店管理（055，只限 HQ）：`GET /api/hq-stores`（清單：員工數 `staffCount`、今天開班 `todayShift`）、`GET /api/hq-stores/{id}`（資料＋修改紀錄 `logs`）、`POST /api/hq-stores`（新增：`code` 2～10 碼英數、`name`、`city` 必填，`address`、`phone`、`lat`、`lng` 選填）、`PUT /api/hq-stores/{id}`（修改，代碼不能改）、`PUT /api/hq-stores/{id}/active`（`{"active":false,"reason":"…"}` 停用要寫原因，`true` 重新啟用）、`GET /api/hq-stores/cities`（22 縣市與區域）、`GET /api/hq-stores/geocode?address=`（HERE 地址轉座標，只回傳不存檔）。停用的分店：該店帳號登入與 `/api/auth/me` 回 403，門市 API 一律 403。
+- `GET /api/hq-reports/details?from=YYYY-MM-DD&to=YYYY-MM-DD&category=&source=&size=`（只限 HQ）：飲品、冷熱、甜度統計。不給日期＝今天，最多 92 天；只算有效的杯（訂單沒取消、品項不是取消或報廢）。（另可加 `storeId` 只看單一分店）
 - 回傳：`totalCups`、`totalRevenue`、`prevTotalCups`（上一期＝往前同樣天數）、`products[]`（`cups`、`revenue`、`prevCups`，以及這杯的 `sizes`、`tempIce`、`sugar` 分布）、整體的 `sizes`、`tempIce`、`sugar`、`cross[]`（冷熱 × 甜度，0 杯不列）、`trendBy`（一天＝`hour`，多天＝`date`）、`trend[]`、`categories`，以及 `toppings`（`toppedCups` 有加料的杯數、`totalPortions`、`revenue` 實收、`freePortions`／`freeValue` 首份免費、`prevPortions`，`items[]` 每種加料的份數、實收、首份免費、上一期份數與 `topProducts` 最常加在哪幾杯）。另外 `options`（客製選項，041）：`optionCups` 至少用了一個客製的杯數，`items[]` 每個選項（依 `option_id` 統計、顯示目前名稱）的 `cups`、`prevCups`、`products[]`（是哪些飲品用的：`cups`、`productCups` 那杯飲品的總杯數）與 `trend[]`；`products[].options` 是每杯飲品用了哪些客製。

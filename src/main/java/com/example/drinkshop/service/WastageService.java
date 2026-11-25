@@ -35,7 +35,7 @@ public class WastageService {
         this.em=em; this.clock=clock; this.rawEnabled=rawEnabled;
     }
 
-    public Inventory recordRawMaterialWastage(Long id, BigDecimal quantity, String reason, Long staffId) {
+    public Inventory recordRawMaterialWastage(long storeId, Long id, BigDecimal quantity, String reason, Long staffId) {
         // 共用庫未升級 009 前不登記，避免畫面顯示成功卻沒有損耗紀錄。
         if (!rawEnabled) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
             "原料損耗紀錄尚未啟用，請先由資料庫負責人確認 009 升級");
@@ -43,17 +43,17 @@ public class WastageService {
             throw ApiException.bad("請填寫原料編號與大於零、最多兩位小數的數量");
         if (reason==null || reason.isBlank() || reason.trim().length()>255) throw ApiException.bad("請填寫 255 字內的損耗原因");
         LocalDate date=LocalDate.now(clock);
-        var shift=repo.rows("SELECT status FROM daily_shift WHERE business_date=? FOR UPDATE",date);
+        var shift=repo.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE",storeId,date);
         if (shift.isEmpty() || !"OPEN".equals(shift.getFirst().get("status")))
             throw ApiException.conflict("當日未開班或已日結，不能登記原料損耗");
         // 原料報廢不扣帳面庫存（帳面以盤點為準），只記錄數量、原因與當時成本
-        Inventory updated=inventory.getInventoryById(id);
+        Inventory updated=inventory.getInventoryById(storeId,id);
         BigDecimal unitCost=updated.getUnitCost();
         BigDecimal cost=unitCost==null?null:Money.checked(unitCost.multiply(quantity).setScale(2,RoundingMode.HALF_UP));
         repo.insert("wastage_id", """
-            INSERT INTO raw_material_wastage(business_date,inventory_id,quantity,unit_cost,material_cost,reason,reported_by,reported_at)
-            VALUES (?,?,?,?,?,?,?,?)
-            """,date,id,quantity,unitCost,cost,reason.trim(),staffId,LocalDateTime.now(clock));
+            INSERT INTO raw_material_wastage(store_id,business_date,inventory_id,quantity,unit_cost,material_cost,reason,reported_by,reported_at)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """,storeId,date,id,quantity,unitCost,cost,reason.trim(),staffId,LocalDateTime.now(clock));
         return updated; // 報廢不是盤點，不改 book_qty，也不改 reported_qty/reported_by 等盤點欄位。
     }
 
@@ -67,12 +67,12 @@ public class WastageService {
     }
 
     @Transactional(readOnly = true)
-    public DailyWastageSummaryResponse getDailyWastageSummary(LocalDate date) {
-        return getDailyWastageSummary(date, null);
+    public DailyWastageSummaryResponse getDailyWastageSummary(long storeId, LocalDate date) {
+        return getDailyWastageSummary(storeId, date, null);
     }
 
     @Transactional(readOnly = true)
-    public DailyWastageSummaryResponse getDailyWastageSummary(LocalDate date, Long filterStaffId) {
+    public DailyWastageSummaryResponse getDailyWastageSummary(long storeId, LocalDate date, Long filterStaffId) {
         var wasted=new ArrayList<OrderItemDto>();
         BigDecimal total=Money.ZERO;
         boolean complete=true;
@@ -80,8 +80,8 @@ public class WastageService {
         // 使用總單的營業日，不用明細插入時間，以免跨日或匯入的歷史資料被算錯天。
         for (var row:repo.rows("""
             SELECT i.* FROM order_item i JOIN pos_order o ON o.order_id=i.order_id
-            WHERE o.business_date=? AND i.status='WASTED' ORDER BY i.item_id
-            """,date)) {
+            WHERE o.store_id=? AND o.business_date=? AND i.status='WASTED' ORDER BY i.item_id
+            """,storeId,date)) {
             OrderItem item=items.findById(PosRepository.number(row,"item_id")).orElseThrow();
             if (filterStaffId != null && !filterStaffId.equals(item.getApprovedBy())) continue;
             cups+=item.getQty();
@@ -97,14 +97,14 @@ public class WastageService {
                     SELECT r.*, s.name AS reported_by_name
                     FROM raw_material_wastage r
                     LEFT JOIN staff_account s ON s.staff_id = r.reported_by
-                    WHERE r.business_date=? ORDER BY r.wastage_id
-                    """, date)
+                    WHERE r.store_id=? AND r.business_date=? ORDER BY r.wastage_id
+                    """, storeId, date)
                 : repo.rows("""
                     SELECT r.*, s.name AS reported_by_name
                     FROM raw_material_wastage r
                     LEFT JOIN staff_account s ON s.staff_id = r.reported_by
-                    WHERE r.business_date=? AND r.reported_by=? ORDER BY r.wastage_id
-                    """, date, filterStaffId);
+                    WHERE r.store_id=? AND r.business_date=? AND r.reported_by=? ORDER BY r.wastage_id
+                    """, storeId, date, filterStaffId);
             for (var row : rawRows) {
                 BigDecimal cost=decimal(row,"material_cost");
                 if (cost==null) complete=false; else total=total.add(cost);
@@ -119,12 +119,12 @@ public class WastageService {
     }
 
     @Transactional(readOnly = true)
-    public DailyWastageSummaryResponse getMonthlyWastageSummary(YearMonth month) {
-        return getMonthlyWastageSummary(month, null);
+    public DailyWastageSummaryResponse getMonthlyWastageSummary(long storeId, YearMonth month) {
+        return getMonthlyWastageSummary(storeId, month, null);
     }
 
     @Transactional(readOnly = true)
-    public DailyWastageSummaryResponse getMonthlyWastageSummary(YearMonth month, Long filterStaffId) {
+    public DailyWastageSummaryResponse getMonthlyWastageSummary(long storeId, YearMonth month, Long filterStaffId) {
         LocalDate from = month.atDay(1);
         LocalDate to = month.atEndOfMonth();
         var wasted = new ArrayList<OrderItemDto>();
@@ -137,14 +137,14 @@ public class WastageService {
                     SELECT r.*, s.name AS reported_by_name
                     FROM raw_material_wastage r
                     LEFT JOIN staff_account s ON s.staff_id = r.reported_by
-                    WHERE r.business_date BETWEEN ? AND ? ORDER BY r.business_date DESC, r.wastage_id DESC
-                    """, from, to)
+                    WHERE r.store_id=? AND r.business_date BETWEEN ? AND ? ORDER BY r.business_date DESC, r.wastage_id DESC
+                    """, storeId, from, to)
                 : repo.rows("""
                     SELECT r.*, s.name AS reported_by_name
                     FROM raw_material_wastage r
                     LEFT JOIN staff_account s ON s.staff_id = r.reported_by
-                    WHERE r.business_date BETWEEN ? AND ? AND r.reported_by = ? ORDER BY r.business_date DESC, r.wastage_id DESC
-                    """, from, to, filterStaffId);
+                    WHERE r.store_id=? AND r.business_date BETWEEN ? AND ? AND r.reported_by = ? ORDER BY r.business_date DESC, r.wastage_id DESC
+                    """, storeId, from, to, filterStaffId);
             for (var row : rawRows) {
                 BigDecimal cost = decimal(row, "material_cost");
                 if (cost == null) complete = false; else total = total.add(cost);

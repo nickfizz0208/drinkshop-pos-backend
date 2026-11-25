@@ -2,6 +2,7 @@ package com.example.drinkshop.controller;
 
 import com.example.drinkshop.exception.ApiException;
 import com.example.drinkshop.repository.PosRepository;
+import com.example.drinkshop.service.CurrentStore;
 import com.example.drinkshop.security.JwtService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import jakarta.validation.Valid;
@@ -22,17 +23,21 @@ import java.time.Instant;
 public class AuthController {
     public record LoginRequest(@NotBlank(message = "請輸入帳號") String username,
                                @NotBlank(message = "請輸入密碼") String password) {}
-    public record StaffInfo(long staffId, String username, String name, String level) {}
+    /** storeId、storeName、storeCode（052）：所屬分店；總部帳號是 null。 */
+    public record StaffInfo(long staffId, String username, String name, String level,
+                            Long storeId, String storeName, String storeCode) {}
     public record LoginResponse(String token, Instant expiresAt, StaffInfo staff) {}
 
     private final AuthenticationManager authenticationManager;
     private final JwtService jwt;
     private final PosRepository repo;
+    private final CurrentStore stores;
 
-    public AuthController(AuthenticationManager authenticationManager, JwtService jwt, PosRepository repo) {
+    public AuthController(AuthenticationManager authenticationManager, JwtService jwt, PosRepository repo, CurrentStore stores) {
         this.authenticationManager = authenticationManager;
         this.jwt = jwt;
         this.repo = repo;
+        this.stores = stores;
     }
 
     /** POST /api/auth/login */
@@ -49,7 +54,11 @@ public class AuthController {
         }
         var staff = repo.staff(request.username()).orElseThrow(() -> ApiException.unauthorized("帳號或密碼錯誤"));
         var token = jwt.issue(staff.username(), staff.level());
+        var store = staff.storeId() == null ? null : stores.store(staff.storeId());
+        // 總部停用的分店（055）：帳號密碼正確也不能登入
+        if (store != null && !store.active()) throw ApiException.forbidden(CurrentStore.DEACTIVATED);
         return new LoginResponse(token.value(), token.expiresAt(),
-            new StaffInfo(staff.id(), staff.username(), staff.name(), staff.level()));
+            new StaffInfo(staff.id(), staff.username(), staff.name(), staff.level(),
+                staff.storeId(), store == null ? null : store.name(), store == null ? null : store.code()));
     }
 }

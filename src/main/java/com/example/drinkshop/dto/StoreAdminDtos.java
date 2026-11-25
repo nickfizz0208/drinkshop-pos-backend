@@ -1,0 +1,49 @@
+package com.example.drinkshop.dto;
+
+import jakarta.validation.constraints.*;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+/** 總部分店管理（055）。 */
+public final class StoreAdminDtos {
+    private StoreAdminDtos() { }
+
+    /** 分店清單的一列。todayShift：今天的日結狀態 OPEN／CLOSED；還沒開班是 null。 */
+    public record StoreRow(long storeId, String code, String name, String city, String region,
+                           String address, String phone, BigDecimal lat, BigDecimal lng, boolean active,
+                           int staffCount, String todayShift, String createdAt, String updatedAt) { }
+
+    /** 修改紀錄。action：CREATE、UPDATE、DEACTIVATE、ACTIVATE。 */
+    public record AuditLog(long logId, String action, String detail, String staffName, String createdAt) { }
+
+    public record StoreDetail(StoreRow store, List<AuditLog> logs) { }
+
+    /** 新增分店。代碼 2～10 碼大寫英文或數字，建立後不能修改。座標要一起給或一起留空。 */
+    public record CreateRequest(
+            @NotBlank(message = "請填分店代碼") @Pattern(regexp = "[A-Za-z0-9]{2,10}", message = "代碼是 2～10 碼英文或數字") String code,
+            @NotBlank(message = "請填分店名稱") @Size(max = 30, message = "名稱最多 30 字") String name,
+            @NotBlank(message = "請選縣市") String city,
+            @Size(max = 120, message = "地址最多 120 字") String address,
+            @Size(max = 20, message = "電話最多 20 字") @Pattern(regexp = "[0-9()#+\\- ]*", message = "電話只能有數字、空白、-、#、()、+") String phone,
+            @DecimalMin("-90") @DecimalMax("90") @Digits(integer = 3, fraction = 7) BigDecimal lat,
+            @DecimalMin("-180") @DecimalMax("180") @Digits(integer = 3, fraction = 7) BigDecimal lng) { }
+
+    /** 修改分店（代碼不能改）。 */
+    public record UpdateRequest(
+            @NotBlank(message = "請填分店名稱") @Size(max = 30, message = "名稱最多 30 字") String name,
+            @NotBlank(message = "請選縣市") String city,
+            @Size(max = 120, message = "地址最多 120 字") String address,
+            @Size(max = 20, message = "電話最多 20 字") @Pattern(regexp = "[0-9()#+\\- ]*", message = "電話只能有數字、空白、-、#、()、+") String phone,
+            @DecimalMin("-90") @DecimalMax("90") @Digits(integer = 3, fraction = 7) BigDecimal lat,
+            @DecimalMin("-180") @DecimalMax("180") @Digits(integer = 3, fraction = 7) BigDecimal lng) { }
+
+    /** 停用或重新啟用；停用一定要寫原因。 */
+    public record ActiveRequest(@NotNull Boolean active, @Size(max = 200, message = "原因最多 200 字") String reason) { }
+
+    /** 縣市選單：縣市與所屬區域。 */
+    public record CityOption(String city, String region) { }
+
+    /** 地址 → 座標（HERE）。needsReview：比對不夠精確，請到地圖確認。 */
+    public record GeocodeResult(BigDecimal lat, BigDecimal lng, String label, boolean needsReview) { }
+}

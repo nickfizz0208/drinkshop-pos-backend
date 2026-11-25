@@ -23,10 +23,13 @@ public class InventoryController {
 
     private final InventoryService inventoryService;
     private final PosRepository posRepository;
+    private final com.example.drinkshop.service.CurrentStore stores;
 
-    public InventoryController(InventoryService inventoryService, PosRepository posRepository) {
+    public InventoryController(InventoryService inventoryService, PosRepository posRepository,
+                               com.example.drinkshop.service.CurrentStore stores) {
         this.inventoryService = inventoryService;
         this.posRepository = posRepository;
+        this.stores = stores;
     }
 
     // ==========================================
@@ -39,7 +42,7 @@ public class InventoryController {
      */
     @GetMapping
     public ResponseEntity<List<Inventory>> getAllInventories() {
-        return ResponseEntity.ok(inventoryService.getAllInventories());
+        return ResponseEntity.ok(inventoryService.getAllInventories(stores.id()));
     }
 
     /**
@@ -48,7 +51,7 @@ public class InventoryController {
      */
     @GetMapping("/{inventoryId}")
     public ResponseEntity<Inventory> getInventoryById(@PathVariable("inventoryId") Long inventoryId) {
-        return ResponseEntity.ok(inventoryService.getInventoryById(inventoryId));
+        return ResponseEntity.ok(inventoryService.getInventoryById(stores.id(), inventoryId));
     }
 
     /**
@@ -57,7 +60,7 @@ public class InventoryController {
      */
     @GetMapping("/low-stock")
     public ResponseEntity<List<Inventory>> getLowStockInventories() {
-        return ResponseEntity.ok(inventoryService.getLowStockInventories());
+        return ResponseEntity.ok(inventoryService.getLowStockInventories(stores.id()));
     }
 
     /**
@@ -68,7 +71,7 @@ public class InventoryController {
     public ResponseEntity<Inventory> updateStock(
             @PathVariable("inventoryId") Long inventoryId,
             @Valid @RequestBody StockQuantityRequest request) {
-        Inventory inventory = inventoryService.updateStock(inventoryId, request.quantity());
+        Inventory inventory = inventoryService.updateStock(stores.id(), inventoryId, request.quantity());
         return ResponseEntity.ok(inventory);
     }
 
@@ -80,7 +83,7 @@ public class InventoryController {
     public ResponseEntity<Inventory> deductStock(
             @PathVariable("inventoryId") Long inventoryId,
             @Valid @RequestBody StockQuantityRequest request) {
-        Inventory inventory = inventoryService.deductStock(inventoryId, request.quantity());
+        Inventory inventory = inventoryService.deductStock(stores.id(), inventoryId, request.quantity());
         return ResponseEntity.ok(inventory);
     }
 
@@ -94,7 +97,7 @@ public class InventoryController {
             @Valid @RequestBody StockQuantityRequest request,
             Principal principal) {
         Long staffId = currentStaffId(principal);
-        Inventory inventory = inventoryService.reportStock(inventoryId, request.quantity(), staffId);
+        Inventory inventory = inventoryService.reportStock(stores.id(), inventoryId, request.quantity(), staffId);
         return ResponseEntity.ok(inventory);
     }
 
@@ -108,7 +111,7 @@ public class InventoryController {
      */
     @GetMapping("/toppings")
     public ResponseEntity<List<Topping>> getAvailableToppings() {
-        return ResponseEntity.ok(inventoryService.getAvailableToppings());
+        return ResponseEntity.ok(inventoryService.getAvailableToppings(stores.id()));
     }
 
     /**
@@ -128,7 +131,7 @@ public class InventoryController {
     public ResponseEntity<Topping> updateToppingSaleStatus(
             @PathVariable("toppingId") Long toppingId,
             @RequestParam("onSale") Boolean onSale) {
-        Topping topping = inventoryService.updateToppingSaleStatus(toppingId, onSale);
+        Topping topping = inventoryService.updateToppingSaleStatus(stores.id(), toppingId, onSale);
         return ResponseEntity.ok(topping);
     }
 

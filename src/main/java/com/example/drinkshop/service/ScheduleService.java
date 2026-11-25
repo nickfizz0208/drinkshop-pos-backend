@@ -24,11 +24,12 @@ import java.util.*;
  * 按發布時把整週草稿複製成已發布版本，所以發布後的修改要再按一次發布，員工才看得到。
  * modifiedAfterPublish = 已發布的週有尚未發布的修改。
  * 同一人同一天時段重疊：存檔只提醒（warnings，方便調整），發布時擋下（409），必須先修正。
+ * 分店（052）：排班、發布各店分開；班別有總部共用（總部管理）和各店自訂（店長管理）；標籤目前所有分店共用。
  */
 @Service
 @Transactional
 public class ScheduleService {
-    private static final Set<String> MANAGER_LEVELS = Set.of("MANAGER", "HQ");
+    private static final Set<String> MANAGER_LEVELS = Set.of("MANAGER");
 
     private final ShiftTemplateRepository templates;
     private final ScheduleTagRepository tags;
@@ -38,12 +39,13 @@ public class ScheduleService {
     private final ShiftStaffService staff;
     private final OrderService orders;
     private final Clock clock;
+    private final CurrentStore stores;
 
     public ScheduleService(ShiftTemplateRepository templates, ScheduleTagRepository tags, StaffScheduleRepository schedules,
                            ScheduleWeekRepository weeks, PublishedScheduleRepository published,
-                           ShiftStaffService staff, OrderService orders, Clock clock) {
+                           ShiftStaffService staff, OrderService orders, Clock clock, CurrentStore stores) {
         this.templates = templates; this.tags = tags; this.schedules = schedules; this.weeks = weeks; this.published = published;
-        this.staff = staff; this.orders = orders; this.clock = clock;
+        this.staff = staff; this.orders = orders; this.clock = clock; this.stores = stores;
     }
 
     /** 該日期所在週的週一。 */
@@ -51,25 +53,28 @@ public class ScheduleService {
 
     // ---------- 班別 ----------
 
+    /** 總部帳號只看總部共用的班別；門市看總部共用＋自己店的。 */
     @Transactional(readOnly = true)
-    public List<TemplateResponse> listTemplates(boolean includeInactive) {
-        var list = includeInactive ? templates.findAllByOrderByStartTimeAscIdAsc()
-                                   : templates.findByActiveTrueOrderByStartTimeAscIdAsc();
+    public List<TemplateResponse> listTemplates(boolean includeInactive, String username) {
+        var actor = orders.actor(username);
+        var list = includeInactive ? templates.findVisible(actor.storeId()) : templates.findActiveVisible(actor.storeId());
+        if (actor.storeId() == null) list = list.stream().filter(t -> t.getStoreId() == null).toList();
         return list.stream().map(TemplateResponse::from).toList();
     }
 
     public TemplateResponse createTemplate(CreateTemplate request, String username) {
-        staff.requireManager(username);
+        Long owner = stores.ownerForManaging(orders.actor(username));
         checkTimes(request.startTime(), request.endTime());
         return TemplateResponse.from(templates.saveAndFlush(
-            new ShiftTemplate(request.name().trim(), request.startTime(), request.endTime())));
+            new ShiftTemplate(owner, request.name().trim(), request.startTime(), request.endTime())));
     }
 
     /** 修改班別時間不會影響已經排好的班。 */
     public TemplateResponse updateTemplate(long id, UpdateTemplate request, String username) {
-        staff.requireManager(username);
+        var actor = orders.actor(username);
         checkTimes(request.startTime(), request.endTime());
         var t = templates.findById(id).orElseThrow(() -> ApiException.missing("找不到這個班別"));
+        stores.requireOwner(t.getStoreId(), actor, "班別");
         t.setName(request.name().trim()); t.setStartTime(request.startTime());
         t.setEndTime(request.endTime()); t.setActive(request.active());
         return TemplateResponse.from(templates.saveAndFlush(t));
@@ -101,9 +106,10 @@ public class ScheduleService {
     @Transactional(readOnly = true)
     public WeekResponse week(LocalDate date, String username) {
         boolean manager = MANAGER_LEVELS.contains(orders.actor(username).level());
+        long store = stores.id();
         var start = weekStart(date == null ? LocalDate.now(clock) : date);
         var end = start.plusDays(6);
-        var week = weeks.findById(start);
+        var week = weeks.findByStoreIdAndWeekStart(store, start);
         var names = templateNames();
         var tagNames = tagNames();
         var staffNames = staff.staffNames();
@@ -111,13 +117,13 @@ public class ScheduleService {
         List<String> warnings;
         if (manager) {
             // 店長看草稿
-            var rows = schedules.findByWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(start, end);
+            var rows = schedules.findByStoreIdAndWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(store, start, end);
             entries = rows.stream().map(s -> toResponse(s, names, tagNames, staffNames)).toList();
             warnings = overlapWarnings(rows, staffNames);
         } else {
             // 員工只看已發布版本；未發布的週是空的
             entries = week.isEmpty() ? List.of()
-                : published.findByWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(start, end)
+                : published.findByStoreIdAndWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(store, start, end)
                     .stream().map(p -> toResponse(p, names, tagNames, staffNames)).toList();
             warnings = List.of();
         }
@@ -133,7 +139,7 @@ public class ScheduleService {
     public SaveResult create(SaveEntry request, String username) {
         var manager = staff.requireManager(username);
         var t = resolveTimes(request);
-        var entry = new StaffSchedule(request.workDate(), request.staffId(), request.templateId(),
+        var entry = new StaffSchedule(stores.id(), request.workDate(), request.staffId(), request.templateId(),
             t[0], t[1], blankToNull(request.note()), manager.id(), LocalDateTime.now(clock));
         entry.setTagIds(tagCsv(request.tagIds()));
         return saved(schedules.saveAndFlush(entry));
@@ -164,16 +170,17 @@ public class ScheduleService {
     /** 發布該週：把整週草稿複製成已發布版本（覆蓋舊版），並清除「有尚未發布的修改」標記。 */
     public WeekResponse publish(LocalDate date, String username) {
         var manager = staff.requireManager(username);
+        long store = stores.id();
         var start = weekStart(date == null ? LocalDate.now(clock) : date);
         var end = start.plusDays(6);
-        var drafts = schedules.findByWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(start, end);
+        var drafts = schedules.findByStoreIdAndWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(store, start, end);
         var overlaps = overlapWarnings(drafts, staff.staffNames());
         if (!overlaps.isEmpty())
             throw ApiException.conflict("本週有 " + overlaps.size() + " 個時段重疊，請先修正再發布");
-        published.deleteWeek(start, end);
+        published.deleteWeek(store, start, end);
         published.saveAll(drafts.stream().map(PublishedSchedule::new).toList());
         published.flush();
-        var week = weeks.findById(start).orElseGet(() -> new ScheduleWeek(start));
+        var week = weeks.findByStoreIdAndWeekStart(store, start).orElseGet(() -> new ScheduleWeek(store, start));
         week.publish(manager.id(), LocalDateTime.now(clock));
         weeks.saveAndFlush(week);
         return week(start, username);
@@ -182,14 +189,15 @@ public class ScheduleService {
     /** 把上週的班複製到本週（日期 +7 天）。本週已經有班時不允許，避免重複排班。複製後是草稿，需要另外發布。 */
     public WeekResponse copyPreviousWeek(LocalDate date, String username) {
         var manager = staff.requireManager(username);
+        long store = stores.id();
         var start = weekStart(date == null ? LocalDate.now(clock) : date);
-        if (schedules.existsByWorkDateBetween(start, start.plusDays(6)))
+        if (schedules.existsByStoreIdAndWorkDateBetween(store, start, start.plusDays(6)))
             throw ApiException.conflict("本週已經有排班，只有空白的週才能複製上週");
-        var previous = schedules.findByWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(start.minusDays(7), start.minusDays(1));
+        var previous = schedules.findByStoreIdAndWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(store, start.minusDays(7), start.minusDays(1));
         if (previous.isEmpty()) throw ApiException.conflict("上週沒有排班可以複製");
         var now = LocalDateTime.now(clock);
         for (var s : previous) {
-            var copy = new StaffSchedule(s.getWorkDate().plusDays(7), s.getStaffId(), s.getTemplateId(),
+            var copy = new StaffSchedule(store, s.getWorkDate().plusDays(7), s.getStaffId(), s.getTemplateId(),
                 s.getStartTime(), s.getEndTime(), s.getNote(), manager.id(), now);
             copy.setTagIds(s.getTagIds());
             schedules.save(copy);
@@ -204,7 +212,7 @@ public class ScheduleService {
     private SaveResult saved(StaffSchedule entry) {
         markModified(weekStart(entry.getWorkDate()));
         var date = entry.getWorkDate();
-        var nearby = schedules.findByWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(date.minusDays(1), date.plusDays(1))
+        var nearby = schedules.findByStoreIdAndWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(entry.getStoreId(), date.minusDays(1), date.plusDays(1))
             .stream().filter(row -> row.getStaffId().equals(entry.getStaffId())
                 && (row.getWorkDate().equals(date) || schedulesOverlap(row, entry))).toList();
         var staffNames = staff.staffNames();
@@ -213,7 +221,7 @@ public class ScheduleService {
 
     /** 已發布的週草稿有任何修改，就標記「有尚未發布的修改」。 */
     private void markModified(LocalDate weekStart) {
-        weeks.findById(weekStart).ifPresent(w -> { w.markModified(); weeks.save(w); });
+        weeks.findByStoreIdAndWeekStart(stores.id(), weekStart).ifPresent(w -> { w.markModified(); weeks.save(w); });
     }
 
     /** 回傳 [startTime, endTime]；有班別時未填的時間取班別時間。 */
@@ -221,7 +229,9 @@ public class ScheduleService {
         staff.requireActiveStaff(request.staffId());
         LocalTime start = request.startTime(), end = request.endTime();
         if (request.templateId() != null) {
-            var t = templates.findById(request.templateId()).orElseThrow(() -> ApiException.missing("找不到這個班別"));
+            long store = stores.id();
+            var t = templates.findById(request.templateId()).filter(x -> x.getStoreId() == null || x.getStoreId() == store)
+                .orElseThrow(() -> ApiException.missing("找不到這個班別"));
             if (start == null) start = t.getStartTime();
             if (end == null) end = t.getEndTime();
         }
@@ -291,7 +301,7 @@ public class ScheduleService {
     }
 
     private StaffSchedule find(long id) {
-        return schedules.findById(id).orElseThrow(() -> ApiException.missing("找不到這筆排班"));
+        return schedules.findByIdAndStoreId(id, stores.id()).orElseThrow(() -> ApiException.missing("找不到這筆排班"));
     }
 
     private static String blankToNull(String s) { return s == null || s.isBlank() ? null : s.trim(); }

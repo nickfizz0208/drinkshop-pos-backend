@@ -11,6 +11,10 @@ public class ChecklistRecord {
     @Column(name = "record_id")
     private Long id;
 
+    // 分店（052）
+    @Column(name = "store_id", nullable = false, updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
     @Column(name = "item_id", nullable = false)
     private Long itemId;
 
@@ -26,8 +30,8 @@ public class ChecklistRecord {
 
     protected ChecklistRecord() {}
 
-    public ChecklistRecord(Long itemId, Long staffId, String period, LocalDateTime doneAt) {
-        this.itemId = itemId; this.staffId = staffId; this.period = period; this.doneAt = doneAt;
+    public ChecklistRecord(Long storeId, Long itemId, Long staffId, String period, LocalDateTime doneAt) {
+        this.storeId = storeId; this.itemId = itemId; this.staffId = staffId; this.period = period; this.doneAt = doneAt;
     }
 
     public Long getId() { return id; }

@@ -37,8 +37,8 @@ public class DemoDataConfig {
     }
     private void add(PosRepository repo,PasswordEncoder encoder,String username,String name,String level,String password) {
         if (repo.staff(username).isEmpty()) repo.update(
-            "INSERT INTO staff_account(username,password_hash,name,level,active) VALUES (?,?,?,?,TRUE)",
-            username,encoder.encode(password),name,level);
+            "INSERT INTO staff_account(username,password_hash,name,level,active,store_id) VALUES (?,?,?,?,TRUE,?)",
+            username,encoder.encode(password),name,level,"HQ".equals(level)?null:1L); // 總部沒有分店；其他人放在前鎮店（052）
         // 已存在帳號不改密碼、不重新啟用；當日已有班表也不會重開已關閉的班。
     }
 }

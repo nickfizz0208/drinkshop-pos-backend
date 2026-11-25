@@ -22,7 +22,7 @@ public class RouteController {
     /** 任意終點的路線（「只用於這張單」的臨時位置）。 */
     @PostMapping("/route")
     DeliveryRoute route(@Valid @RequestBody Point point) {
-        var route = here.route(point.lat(), point.lng());
+        var route = here.route(members.origin(), point.lat(), point.lng());
         return new DeliveryRoute(point.lat(), point.lng(), null, false, null, route.distanceM(), route.polylines());
     }
 

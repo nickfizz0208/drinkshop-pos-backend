@@ -57,8 +57,8 @@ class RecipeApiTest {
     }
 
     private void addStaff(long id,String username,String name,String level,boolean active) {
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (?,?,?,?,?,?)",
-            id,username,passwords.encode(PASSWORD),name,level,active);
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (?,?,?,?,?,?,?)",
+            "HQ".equals(level)?null:1L,id,username,passwords.encode(PASSWORD),name,level,active);
     }
 
     @Test

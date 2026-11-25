@@ -29,8 +29,10 @@ public class PosController {
     private final PhotoService photos;
     private final Clock clock;
     private final ApplicationAvailability availability;
-    public PosController(PosRepository repo,OrderService orders,RuleService rules,PhotoService photos,Clock clock,ApplicationAvailability availability) {
-        this.repo=repo; this.orders=orders; this.rules=rules; this.photos=photos; this.clock=clock; this.availability=availability;
+    private final com.example.drinkshop.service.CurrentStore stores;
+    public PosController(PosRepository repo,OrderService orders,RuleService rules,PhotoService photos,Clock clock,ApplicationAvailability availability,
+                         com.example.drinkshop.service.CurrentStore stores) {
+        this.repo=repo; this.orders=orders; this.rules=rules; this.photos=photos; this.clock=clock; this.availability=availability; this.stores=stores;
     }
     // 健康檢查同時確認服務已就緒、資料庫能查詢；不會新增或修改資料。
     @GetMapping("/health")
@@ -45,21 +47,31 @@ public class PosController {
     @GetMapping("/auth/me")
     Map<String,Object> me(Principal principal) {
         var staff=orders.actor(principal.getName());
-        return Map.of("staffId",staff.id(),"username",staff.username(),"name",staff.name(),"level",staff.level());
+        var result=new LinkedHashMap<String,Object>(Map.of("staffId",staff.id(),"username",staff.username(),"name",staff.name(),"level",staff.level()));
+        // 分店（052）：總部帳號是 null
+        var store=staff.storeId()==null?null:stores.store(staff.storeId());
+        // 總部停用的分店（055）：已登入的裝置也要擋下
+        if(store!=null&&!store.active()) throw com.example.drinkshop.exception.ApiException.forbidden(com.example.drinkshop.service.CurrentStore.DEACTIVATED);
+        result.put("storeId",staff.storeId());
+        result.put("storeName",store==null?null:store.name());
+        result.put("storeCode",store==null?null:store.code());
+        return result;
     }
     @GetMapping("/menu")
     Map<String,Object> menu() {
+        // 分店（052）：停售、售完照登入帳號那間店。總部帳號沒有分店（登入時也會讀菜單）：只看總部上架，-1 不會對到任何分店的停售
+        long store=stores.find().map(com.example.drinkshop.service.CurrentStore.Store::id).orElse(-1L);
         // 點餐菜單只列必要欄位，不能把扣料配方或帳號密碼雜湊傳給前端。
         // 容量價格（030）：price_m、price_l、price_bottle，null＝這杯不賣這個容量。
         // 不可售飲品另列，購物車無法加入，保留 products 只回傳可售的契約。
         // 組合（046）：main＝可以當組合底的飲品；free＝可以組合、在奶茶鮮奶首份免費的加料。
         // 色系（032）：color_tone＝RED、ORANGE、YELLOW、GREEN、PURPLE、WHITE、CREAM、BROWN（紅橙黃綠紫白奶咖，BROWN 見 036），null＝前端依名稱、分類自動判斷。
         return Map.of("products",repo.rows("SELECT p.product_id,p.name,p.category,p.price_m,p.price_l,p.price_bottle,p.hot_allowed,p.color_tone,p.main FROM product p WHERE "
-                +SaleStatusRepository.PRODUCT_SELLABLE+" ORDER BY p.product_id"),
+                +SaleStatusRepository.productSellable(store)+" ORDER BY p.product_id"),
             "unavailableProducts",repo.rows("SELECT p.product_id,p.name,p.category,p.price_m,p.price_l,p.price_bottle,p.hot_allowed,p.color_tone,p.main,"
-                +" CASE WHEN p.on_sale=TRUE AND p.sold_out=TRUE THEN 'SOLD_OUT' ELSE 'STOPPED' END AS availability"
-                +" FROM product p WHERE NOT ("+SaleStatusRepository.PRODUCT_SELLABLE+") ORDER BY p.product_id"),
-            "toppings",repo.rows("SELECT t.topping_id,t.name,t.price,t.max_qty,t.free FROM topping t WHERE "+SaleStatusRepository.TOPPING_SELLABLE+" ORDER BY t.topping_id"),
+                +" CASE WHEN "+SaleStatusRepository.productOnlySoldOut(store)+" THEN 'SOLD_OUT' ELSE 'STOPPED' END AS availability"
+                +" FROM product p WHERE NOT ("+SaleStatusRepository.productSellable(store)+") ORDER BY p.product_id"),
+            "toppings",repo.rows("SELECT t.topping_id,t.name,t.price,t.max_qty,t.free FROM topping t WHERE "+SaleStatusRepository.toppingSellable(store)+" ORDER BY t.topping_id"),
             // 客製選項（041）：不用錢，照 sort_order 排
             "options",repo.rows("SELECT option_id,name,max_qty FROM custom_option WHERE active=TRUE ORDER BY sort_order,option_id"));
     }
@@ -75,11 +87,11 @@ public class PosController {
     // 依營業日查全部訂單；待處理／待取餐／當日紀錄的顯示篩選由前端負責。
     @GetMapping("/orders")
     List<Map<String,Object>> list(@RequestParam(name = "date", required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate date) {
-        return repo.rows("SELECT order_id,order_no,business_date,source,payment,payment_status,paid_amount,refunded_amount,total,status,created_at FROM pos_order WHERE business_date=? ORDER BY order_id DESC",
-            date==null?LocalDate.now(clock):date);
+        return repo.rows("SELECT order_id,order_no,business_date,source,payment,payment_status,paid_amount,refunded_amount,total,status,created_at FROM pos_order WHERE store_id=? AND business_date=? ORDER BY order_id DESC",
+            stores.id(),date==null?LocalDate.now(clock):date);
     }
     @GetMapping("/orders/{id}")
-    Map<String,Object> detail(@PathVariable("id") long id) { return repo.detail(id); }
+    Map<String,Object> detail(@PathVariable("id") long id) { orders.requireOrderOfStore(id); return repo.detail(id); }
     // @Valid 先檢查 DTO 的必填與數量格式；價格、庫存與規則仍由 Service 再驗證。
     @PostMapping("/orders")
     Map<String,Object> create(@Valid @RequestBody Create request,Principal principal) { return orders.create(request,principal.getName()); }
@@ -111,6 +123,7 @@ public class PosController {
     }
     @GetMapping("/orders/{id}/items/{itemId}/photo")
     ResponseEntity<Resource> photo(@PathVariable("id") long id,@PathVariable("itemId") long itemId) {
+        orders.requireOrderOfStore(id);
         return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).header("Cache-Control","no-store")
             .header("X-Content-Type-Options","nosniff").body(photos.read(id,itemId));
     }

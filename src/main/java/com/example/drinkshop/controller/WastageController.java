@@ -26,10 +26,12 @@ public class WastageController {
     private final WastageService wastageService;
     private final PosRepository posRepository;
     private final java.time.Clock clock;
+    private final com.example.drinkshop.service.CurrentStore stores;
 
-    public WastageController(WastageService wastageService, PosRepository posRepository, java.time.Clock clock) {
+    public WastageController(WastageService wastageService, PosRepository posRepository, java.time.Clock clock,
+                             com.example.drinkshop.service.CurrentStore stores) {
         this.wastageService = wastageService;
-        this.posRepository = posRepository; this.clock = clock;
+        this.posRepository = posRepository; this.clock = clock; this.stores = stores;
     }
 
     /**
@@ -46,6 +48,7 @@ public class WastageController {
         Long staffId = currentStaffId(principal);
 
         Inventory inventory = wastageService.recordRawMaterialWastage(
+                stores.id(),
                 request.inventoryId(),
                 request.wastageQty(),
                 request.reason(),
@@ -80,7 +83,7 @@ public class WastageController {
             Principal principal) {
         LocalDate targetDate = date != null ? date : LocalDate.now(clock);
         Long filterStaffId = resolveViewerFilterStaffId(principal);
-        DailyWastageSummaryResponse summary = wastageService.getDailyWastageSummary(targetDate, filterStaffId);
+        DailyWastageSummaryResponse summary = wastageService.getDailyWastageSummary(stores.id(), targetDate, filterStaffId);
         return ResponseEntity.ok(summary);
     }
 
@@ -94,7 +97,7 @@ public class WastageController {
             Principal principal) {
         java.time.YearMonth targetMonth = month != null ? month : java.time.YearMonth.from(LocalDate.now(clock));
         Long filterStaffId = resolveViewerFilterStaffId(principal);
-        DailyWastageSummaryResponse summary = wastageService.getMonthlyWastageSummary(targetMonth, filterStaffId);
+        DailyWastageSummaryResponse summary = wastageService.getMonthlyWastageSummary(stores.id(), targetMonth, filterStaffId);
         return ResponseEntity.ok(summary);
     }
 
@@ -106,7 +109,7 @@ public class WastageController {
                 .orElseThrow(() -> ApiException.unauthorized("員工帳號已停用"));
     }
 
-    // 店長／總部看全店（回傳 null 不過濾）；一般員工只看自己回報的紀錄（回傳自己的 staffId）
+    // 店長看全店（回傳 null 不過濾）；一般員工只看自己回報的紀錄（回傳自己的 staffId）
     private Long resolveViewerFilterStaffId(Principal principal) {
         if (principal == null) return null;
         Staff staff = posRepository.staff(principal.getName())

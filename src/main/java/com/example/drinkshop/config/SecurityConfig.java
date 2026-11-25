@@ -131,6 +131,9 @@ public class SecurityConfig {
                         // 總部營運報表（日／月營收、熱銷排行、訂單紀錄）：只限 HQ 總部帳號查看
                         .requestMatchers("/api/hq-reports", "/api/hq-reports/**")
                         .hasRole("HQ")
+                        // 總部分店管理（055）：只限 HQ
+                        .requestMatchers("/api/hq-stores", "/api/hq-stores/**")
+                        .hasRole("HQ")
                         // 備料（050）：門市 POS 共用帳號與店員、店長等個人帳號都可以登記；總部不用
                         .requestMatchers("/api/prep-batches", "/api/prep-batches/**")
                         .hasAnyRole("POS", "TRAINEE", "STAFF", "MANAGER")

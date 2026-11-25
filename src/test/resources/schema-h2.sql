@@ -1,19 +1,58 @@
 -- Test-only mirror of MySQL baseline + migrations 004, 005 and 006.
 -- Test-only schema mirror; executed against the isolated in-memory H2 database.
 
+-- 測試用：MySQL 的 DATE_FORMAT（報表用）
+CREATE ALIAS IF NOT EXISTS DATE_FORMAT FOR "com.example.drinkshop.H2Functions.dateFormat";
+
+-- 052：分店
+CREATE TABLE store (
+  store_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  code VARCHAR(10) NOT NULL,
+  name VARCHAR(30) NOT NULL,
+  city VARCHAR(10) NULL,
+  address VARCHAR(120) NULL,
+  phone VARCHAR(20) NULL,
+  lat DECIMAL(10,7) NULL,
+  lng DECIMAL(10,7) NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at DATETIME(6) NULL,
+  CONSTRAINT chk_store_location CHECK ((lat IS NULL AND lng IS NULL) OR (lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180)),
+  CONSTRAINT uq_store_code UNIQUE (code),
+  CONSTRAINT uq_store_name UNIQUE (name)
+);
+INSERT INTO store (store_id, code, name, city) VALUES (1, 'QZ', '前鎮店', '高雄市');
+ALTER TABLE store ALTER COLUMN store_id RESTART WITH 2;
+CREATE TABLE store_audit_log (
+  log_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  action VARCHAR(20) NOT NULL,
+  detail VARCHAR(1000) NULL,
+  staff_id BIGINT NULL,
+  staff_name VARCHAR(50) NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT fk_store_audit_store FOREIGN KEY (store_id) REFERENCES store (store_id),
+  CONSTRAINT chk_store_audit_action CHECK (action IN ('CREATE', 'UPDATE', 'DEACTIVATE', 'ACTIVATE'))
+);
+
 CREATE TABLE staff_account (
   staff_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NULL,
   username VARCHAR(50) NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
   name VARCHAR(50) NOT NULL,
   level ENUM('TRAINEE','STAFF','POS','MANAGER','HQ') NOT NULL,
   pin_hash VARCHAR(255) NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT fk_staff_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT chk_staff_store CHECK ((level = 'HQ' AND store_id IS NULL) OR (level <> 'HQ' AND store_id IS NOT NULL))
 );
 
 CREATE TABLE member (
-  phone VARCHAR(20) PRIMARY KEY,
+  member_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  phone VARCHAR(20) NOT NULL,
   name VARCHAR(50) NOT NULL,
   address VARCHAR(255) NULL,
   lat DECIMAL(10,7) NULL,
@@ -24,7 +63,9 @@ CREATE TABLE member (
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
   CHECK (lat IS NULL OR lat BETWEEN -90 AND 90),
   CHECK (lng IS NULL OR lng BETWEEN -180 AND 180),
-  CHECK ((lat IS NULL AND geo_source IS NULL) OR (lat IS NOT NULL AND geo_source IS NOT NULL))
+  CHECK ((lat IS NULL AND geo_source IS NULL) OR (lat IS NOT NULL AND geo_source IS NOT NULL)),
+  CONSTRAINT fk_member_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT uq_member_store_phone UNIQUE (store_id, phone)
 );
 
 CREATE TABLE inventory (
@@ -138,7 +179,9 @@ CREATE TABLE conflict_rule (
 );
 
 CREATE TABLE daily_shift (
-  business_date DATE PRIMARY KEY,
+  shift_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  business_date DATE NOT NULL,
   status ENUM('OPEN','CLOSED') NOT NULL DEFAULT 'OPEN',
   opened_by BIGINT NOT NULL,
   opened_at DATETIME(6) NOT NULL,
@@ -153,6 +196,8 @@ CREATE TABLE daily_shift (
   closed_at DATETIME(6) NULL,
   FOREIGN KEY (opened_by) REFERENCES staff_account(staff_id),
   FOREIGN KEY (closed_by) REFERENCES staff_account(staff_id),
+  CONSTRAINT fk_daily_shift_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT uq_daily_shift_store_date UNIQUE (store_id, business_date),
   CHECK (petty_cash >= 0),
   CHECK (cups IS NULL OR cups >= 0),
   CHECK (expected_cash IS NULL OR expected_cash >= 0),
@@ -167,7 +212,8 @@ CREATE TABLE daily_shift (
 
 CREATE TABLE pos_order (
   order_id BIGINT PRIMARY KEY AUTO_INCREMENT,
-  order_no VARCHAR(40) NOT NULL UNIQUE,
+  store_id BIGINT NOT NULL,
+  order_no VARCHAR(50) NOT NULL UNIQUE,
   business_date DATE NOT NULL,
   member_phone VARCHAR(20) NULL,
   source ENUM('DINE_IN','TAKE_OUT','PHONE_DELIVERY','UBER_EATS') NOT NULL,
@@ -188,10 +234,11 @@ CREATE TABLE pos_order (
   platform_no VARCHAR(80) NULL UNIQUE,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-  FOREIGN KEY (business_date) REFERENCES daily_shift(business_date),
-  FOREIGN KEY (member_phone) REFERENCES member(phone) ON UPDATE CASCADE,
+  CONSTRAINT fk_order_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT fk_order_shift FOREIGN KEY (store_id, business_date) REFERENCES daily_shift(store_id, business_date),
+  CONSTRAINT fk_order_member FOREIGN KEY (store_id, member_phone) REFERENCES member(store_id, phone) ON UPDATE CASCADE,
   FOREIGN KEY (created_by) REFERENCES staff_account(staff_id),
-  INDEX idx_order_date_payment (business_date, payment),
+  INDEX idx_order_date_payment (store_id, business_date, payment),
   CHECK (total >= 0 AND delivery_fee >= 0),
   CHECK (distance IS NULL OR distance >= 0),
   CHECK (duration IS NULL OR duration >= 0),
@@ -269,6 +316,7 @@ ALTER TABLE order_item ADD refund_amount DECIMAL(10,2) DEFAULT 0 NOT NULL;
 
 CREATE TABLE checklist_item (
   item_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NULL,
   name VARCHAR(50) NOT NULL,
   frequency ENUM('DAILY','WEEKLY') NOT NULL,
   target_count INT NOT NULL DEFAULT 1,
@@ -277,22 +325,26 @@ CREATE TABLE checklist_item (
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   FOREIGN KEY (created_by) REFERENCES staff_account(staff_id),
+  CONSTRAINT fk_checklist_item_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CHECK (target_count >= 1)
 );
 
 CREATE TABLE checklist_record (
   record_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   item_id BIGINT NOT NULL,
   staff_id BIGINT NOT NULL,
   period VARCHAR(10) NOT NULL,
   done_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   FOREIGN KEY (item_id) REFERENCES checklist_item(item_id),
-  FOREIGN KEY (staff_id) REFERENCES staff_account(staff_id)
+  FOREIGN KEY (staff_id) REFERENCES staff_account(staff_id),
+  CONSTRAINT fk_checklist_record_store FOREIGN KEY (store_id) REFERENCES store(store_id)
 );
-CREATE INDEX idx_checklist_record_period ON checklist_record(item_id, period);
+CREATE INDEX idx_checklist_record_period ON checklist_record(store_id, item_id, period);
 
 CREATE TABLE shift_staff (
   shift_staff_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   business_date DATE NOT NULL,
   staff_id BIGINT NOT NULL,
   clock_in_at DATETIME(6) NOT NULL,
@@ -300,24 +352,27 @@ CREATE TABLE shift_staff (
   clock_out_source VARCHAR(24) NULL,
   updated_by BIGINT NULL,
   updated_at DATETIME(6) NULL,
-  FOREIGN KEY (business_date) REFERENCES daily_shift(business_date),
+  CONSTRAINT fk_shift_staff_shift FOREIGN KEY (store_id, business_date) REFERENCES daily_shift(store_id, business_date),
   FOREIGN KEY (staff_id) REFERENCES staff_account(staff_id),
   FOREIGN KEY (updated_by) REFERENCES staff_account(staff_id),
   CHECK (clock_out_at IS NULL OR clock_out_at >= clock_in_at)
 );
-CREATE INDEX idx_shift_staff_on_duty ON shift_staff(business_date, staff_id, clock_out_at);
+CREATE INDEX idx_shift_staff_on_duty ON shift_staff(store_id, business_date, staff_id, clock_out_at);
 
 CREATE TABLE shift_template (
   template_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NULL,
   name VARCHAR(20) NOT NULL,
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
+  CONSTRAINT fk_shift_template_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CHECK (end_time <> start_time)
 );
 
 CREATE TABLE staff_schedule (
   schedule_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   work_date DATE NOT NULL,
   staff_id BIGINT NOT NULL,
   template_id BIGINT NULL,
@@ -329,20 +384,26 @@ CREATE TABLE staff_schedule (
   FOREIGN KEY (staff_id) REFERENCES staff_account(staff_id),
   FOREIGN KEY (template_id) REFERENCES shift_template(template_id),
   FOREIGN KEY (created_by) REFERENCES staff_account(staff_id),
+  CONSTRAINT fk_staff_schedule_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CHECK (end_time <> start_time)
 );
 
 CREATE TABLE schedule_week (
-  week_start DATE PRIMARY KEY,
+  week_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  week_start DATE NOT NULL,
   published_by BIGINT NOT NULL,
   published_at DATETIME(6) NOT NULL,
   modified_after_publish BOOLEAN NOT NULL DEFAULT FALSE,
-  FOREIGN KEY (published_by) REFERENCES staff_account(staff_id)
+  FOREIGN KEY (published_by) REFERENCES staff_account(staff_id),
+  CONSTRAINT fk_schedule_week_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT uq_schedule_week_store UNIQUE (store_id, week_start)
 );
-CREATE INDEX idx_staff_schedule_date ON staff_schedule(work_date, staff_id);
+CREATE INDEX idx_staff_schedule_date ON staff_schedule(store_id, work_date, staff_id);
 
 CREATE TABLE staff_schedule_published (
   published_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   work_date DATE NOT NULL,
   staff_id BIGINT NOT NULL,
   template_id BIGINT NULL,
@@ -351,9 +412,10 @@ CREATE TABLE staff_schedule_published (
   note VARCHAR(100) NULL,
   FOREIGN KEY (staff_id) REFERENCES staff_account(staff_id),
   FOREIGN KEY (template_id) REFERENCES shift_template(template_id),
+  CONSTRAINT fk_schedule_published_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CHECK (end_time <> start_time)
 );
-CREATE INDEX idx_schedule_published_date ON staff_schedule_published(work_date);
+CREATE INDEX idx_schedule_published_date ON staff_schedule_published(store_id, work_date);
 
 -- 015：排班標籤
 CREATE TABLE schedule_tag (
@@ -368,6 +430,7 @@ ALTER TABLE staff_schedule_published ADD COLUMN tag_ids VARCHAR(200) NULL;
 -- 原料損耗與訂單棄單分開：每次事件保存當時數量、成本、原因與操作者。
 CREATE TABLE raw_material_wastage (
   wastage_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   business_date DATE NOT NULL,
   inventory_id BIGINT NOT NULL,
   quantity DECIMAL(12,2) NOT NULL,
@@ -376,26 +439,27 @@ CREATE TABLE raw_material_wastage (
   reason VARCHAR(255) NOT NULL,
   reported_by BIGINT NOT NULL,
   reported_at DATETIME(6) NOT NULL,
-  FOREIGN KEY (business_date) REFERENCES daily_shift(business_date),
+  CONSTRAINT fk_raw_wastage_shift FOREIGN KEY (store_id, business_date) REFERENCES daily_shift(store_id, business_date),
   FOREIGN KEY (inventory_id) REFERENCES inventory(inventory_id),
   FOREIGN KEY (reported_by) REFERENCES staff_account(staff_id),
   CHECK (quantity > 0),
   CHECK ((unit_cost IS NULL AND material_cost IS NULL) OR
          (unit_cost >= 0 AND material_cost >= 0 AND unit_cost IS NOT NULL AND material_cost IS NOT NULL)),
-  INDEX idx_raw_wastage_date (business_date)
+  INDEX idx_raw_wastage_date (store_id, business_date)
 );
 
 -- 016／017：原料盤點紀錄（表頭／明細）
 -- 018：盤點類型
 CREATE TABLE inventory_count_type (
   type_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NULL,
   name VARCHAR(20) NOT NULL,
   input_mode VARCHAR(20) NOT NULL,
   all_items BOOLEAN NOT NULL DEFAULT FALSE,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   updated_by BIGINT NULL,
   updated_at DATETIME(6) NOT NULL,
-  CONSTRAINT uq_count_type_name UNIQUE (name),
+  CONSTRAINT fk_count_type_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT fk_count_type_staff FOREIGN KEY (updated_by) REFERENCES staff_account(staff_id),
   CONSTRAINT chk_count_type_mode CHECK (input_mode IN ('PACK_AND_LOOSE', 'PACK_ONLY'))
 );
@@ -412,6 +476,7 @@ ALTER TABLE inventory_count_type ALTER COLUMN type_id RESTART WITH 2;
 
 CREATE TABLE inventory_count (
   count_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   request_id CHAR(36) NOT NULL,
   counted_by BIGINT NOT NULL,
   counted_at DATETIME(6) NOT NULL,
@@ -422,8 +487,9 @@ CREATE TABLE inventory_count (
   CONSTRAINT uq_inventory_count_request_v2 UNIQUE (request_id),
   CONSTRAINT fk_inventory_count_staff FOREIGN KEY (counted_by) REFERENCES staff_account(staff_id),
   CONSTRAINT fk_inventory_count_type FOREIGN KEY (type_id) REFERENCES inventory_count_type(type_id),
+  CONSTRAINT fk_inventory_count_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT chk_inventory_count_mode CHECK (input_mode IN ('PACK_AND_LOOSE', 'PACK_ONLY')),
-  INDEX idx_inventory_count_at (counted_at)
+  INDEX idx_inventory_count_at (store_id, counted_at)
 );
 CREATE TABLE inventory_count_line (
   count_id BIGINT NOT NULL,
@@ -444,6 +510,7 @@ ALTER TABLE inventory ADD COLUMN display_by_pack BOOLEAN NOT NULL DEFAULT FALSE;
 -- 050：備料紀錄（只記錄，不扣庫存）
 CREATE TABLE prep_batch (
   batch_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   business_date DATE NOT NULL,
   prep_id BIGINT NOT NULL,
   qty DECIMAL(10,2) NOT NULL,
@@ -454,12 +521,14 @@ CREATE TABLE prep_batch (
   CONSTRAINT fk_prep_batch_prep FOREIGN KEY (prep_id) REFERENCES prep_item(prep_id),
   CONSTRAINT fk_prep_batch_made_by FOREIGN KEY (made_by) REFERENCES staff_account(staff_id),
   CONSTRAINT fk_prep_batch_recorded_by FOREIGN KEY (recorded_by) REFERENCES staff_account(staff_id),
+  CONSTRAINT fk_prep_batch_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT chk_prep_batch_qty CHECK (qty > 0)
 );
-CREATE INDEX idx_prep_batch_date ON prep_batch (business_date, made_at);
+CREATE INDEX idx_prep_batch_date ON prep_batch (store_id, business_date, made_at);
 -- 051：半成品報廢紀錄（只記錄，不扣庫存）
 CREATE TABLE prep_waste (
   waste_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
   business_date DATE NOT NULL,
   prep_id BIGINT NOT NULL,
   qty DECIMAL(10,2) NOT NULL,
@@ -470,6 +539,51 @@ CREATE TABLE prep_waste (
   CONSTRAINT fk_prep_waste_prep FOREIGN KEY (prep_id) REFERENCES prep_item(prep_id),
   CONSTRAINT fk_prep_waste_wasted_by FOREIGN KEY (wasted_by) REFERENCES staff_account(staff_id),
   CONSTRAINT fk_prep_waste_recorded_by FOREIGN KEY (recorded_by) REFERENCES staff_account(staff_id),
+  CONSTRAINT fk_prep_waste_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT chk_prep_waste_qty CHECK (qty > 0)
 );
-CREATE INDEX idx_prep_waste_date ON prep_waste (business_date, wasted_at);
+CREATE INDEX idx_prep_waste_date ON prep_waste (store_id, business_date, wasted_at);
+
+-- 052：各店庫存與停售。沒有資料列＝照預設（帳面 0、販售中）。
+CREATE TABLE store_inventory (
+  store_id BIGINT NOT NULL,
+  inventory_id BIGINT NOT NULL,
+  book_qty DECIMAL(12,2) NOT NULL DEFAULT 0,
+  safety_stock DECIMAL(12,2) NOT NULL DEFAULT 0,
+  reported_qty DECIMAL(12,2) NULL,
+  reported_by BIGINT NULL,
+  reported_at DATETIME(6) NULL,
+  on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (store_id, inventory_id),
+  CONSTRAINT fk_store_inventory_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT fk_store_inventory_inventory FOREIGN KEY (inventory_id) REFERENCES inventory(inventory_id),
+  CONSTRAINT fk_store_inventory_reported_by FOREIGN KEY (reported_by) REFERENCES staff_account(staff_id),
+  CONSTRAINT chk_store_inventory_qty CHECK (book_qty >= 0 AND safety_stock >= 0),
+  CONSTRAINT chk_store_inventory_reported CHECK ((reported_qty IS NULL AND reported_by IS NULL AND reported_at IS NULL)
+    OR (reported_qty IS NOT NULL AND reported_qty >= 0 AND reported_by IS NOT NULL AND reported_at IS NOT NULL))
+);
+CREATE TABLE store_prep (
+  store_id BIGINT NOT NULL,
+  prep_id BIGINT NOT NULL,
+  on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (store_id, prep_id),
+  CONSTRAINT fk_store_prep_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT fk_store_prep_prep FOREIGN KEY (prep_id) REFERENCES prep_item(prep_id)
+);
+CREATE TABLE store_product (
+  store_id BIGINT NOT NULL,
+  product_id BIGINT NOT NULL,
+  on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  sold_out BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (store_id, product_id),
+  CONSTRAINT fk_store_product_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT fk_store_product_product FOREIGN KEY (product_id) REFERENCES product(product_id)
+);
+CREATE TABLE store_topping (
+  store_id BIGINT NOT NULL,
+  topping_id BIGINT NOT NULL,
+  on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (store_id, topping_id),
+  CONSTRAINT fk_store_topping_store FOREIGN KEY (store_id) REFERENCES store(store_id),
+  CONSTRAINT fk_store_topping_topping FOREIGN KEY (topping_id) REFERENCES topping(topping_id)
+);

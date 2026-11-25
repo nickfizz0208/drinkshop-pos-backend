@@ -26,7 +26,7 @@ public class PhotoService {
     }
     @Transactional
     public Map<String,Object> upload(long orderId,long itemId,MultipartFile file,String username) {
-        orders.actor(username);
+        orders.requireOrderOfStore(orderId,orders.actor(username));
         var item=repo.one("SELECT * FROM order_item WHERE order_id=? AND item_id=? FOR UPDATE",orderId,itemId);
         if(!"WASTED".equals(item.get("status"))) throw ApiException.conflict("只有已授權損耗的明細可上傳照片");
         if(item.get("photo_path")!=null) throw ApiException.conflict("此損耗已有一張照片，不能重複上傳");

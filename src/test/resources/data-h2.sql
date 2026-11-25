@@ -1,11 +1,11 @@
 
 -- Disabled placeholders, NOT login credentials. Authentication is not implemented here.
-INSERT INTO staff_account (staff_id,username,password_hash,name,level,active) VALUES
- (1,'demo_staff','!DISABLED_DEMO_ACCOUNT','測試店員','STAFF',FALSE),
- (2,'demo_manager','!DISABLED_DEMO_ACCOUNT','測試店長','MANAGER',FALSE);
+INSERT INTO staff_account (staff_id,store_id,username,password_hash,name,level,active) VALUES
+ (1,1,'demo_staff','!DISABLED_DEMO_ACCOUNT','測試店員','STAFF',FALSE),
+ (2,1,'demo_manager','!DISABLED_DEMO_ACCOUNT','測試店長','MANAGER',FALSE);
 
-INSERT INTO member (phone,name,address,note) VALUES
- ('0900000001','測試會員甲','測試市測試路一號（虛構地址）','僅供測試，請勿配送');
+INSERT INTO member (store_id,phone,name,address,note) VALUES
+ (1,'0900000001','測試會員甲','測試市測試路一號（虛構地址）','僅供測試，請勿配送');
 
 -- Opening stock before the sample orders below.
 INSERT INTO inventory (inventory_id,name,base_unit,pack_unit,per_pack,book_qty,safety_stock) VALUES
@@ -51,15 +51,15 @@ INSERT INTO conflict_rule (rule_id,rule_type,condition_json,action_json,message)
  (4,'MAX_COUNT','{"always":true}','{"field":"toppingIds","maxDistinct":3}','額外加料最多三種');
 
 -- Fixed historical fixture, not an automatic opening for today's business.
-INSERT INTO daily_shift (business_date,status,opened_by,opened_at,petty_cash,roles_json)
- VALUES ('2026-10-28','OPEN',1,'2026-10-28 09:00:00',2000,
+INSERT INTO daily_shift (store_id,business_date,status,opened_by,opened_at,petty_cash,roles_json)
+ VALUES (1,'2026-10-28','OPEN',1,'2026-10-28 09:00:00',2000,
  '[{"staffId":1,"role":"CASHIER"},{"staffId":2,"role":"BAR"}]');
 
-INSERT INTO pos_order (order_id,order_no,business_date,member_phone,source,payment,total,received_cash,change_cash,status,created_by,created_at,paid_amount,refunded_amount) VALUES
- (1,'DEMO-20261028-001','2026-10-28',NULL,'TAKE_OUT','CASH',130,200,70,'PENDING',1,'2026-10-28 10:00:00',130,0),
- (2,'DEMO-20261028-002','2026-10-28',NULL,'TAKE_OUT','LINE_PAY',55,NULL,NULL,'MAKING',1,'2026-10-28 10:05:00',55,0),
- (3,'DEMO-20261028-003','2026-10-28',NULL,'TAKE_OUT','LINE_PAY',0,NULL,NULL,'CANCELLED',1,'2026-10-28 10:10:00',25,25),
- (4,'DEMO-20261028-004','2026-10-28',NULL,'DINE_IN','LINE_PAY',0,NULL,NULL,'CANCELLED',1,'2026-10-28 10:15:00',60,60);
+INSERT INTO pos_order (order_id,store_id,order_no,business_date,member_phone,source,payment,total,received_cash,change_cash,status,created_by,created_at,paid_amount,refunded_amount) VALUES
+ (1,1,'DEMO-20261028-001','2026-10-28',NULL,'TAKE_OUT','CASH',130,200,70,'PENDING',1,'2026-10-28 10:00:00',130,0),
+ (2,1,'DEMO-20261028-002','2026-10-28',NULL,'TAKE_OUT','LINE_PAY',55,NULL,NULL,'MAKING',1,'2026-10-28 10:05:00',55,0),
+ (3,1,'DEMO-20261028-003','2026-10-28',NULL,'TAKE_OUT','LINE_PAY',0,NULL,NULL,'CANCELLED',1,'2026-10-28 10:10:00',25,25),
+ (4,1,'DEMO-20261028-004','2026-10-28',NULL,'DINE_IN','LINE_PAY',0,NULL,NULL,'CANCELLED',1,'2026-10-28 10:15:00',60,60);
 
 -- Order 1: two large red teas + pearl at 40 each, plus one medium milk tea + jelly at 50.
 -- Order 3: cancelled before making, all stock returned.
@@ -96,3 +96,7 @@ UPDATE order_item SET refund_amount=qty*unit_price WHERE status IN ('CANCELLED',
 INSERT INTO schedule_tag (tag_id, name, description) VALUES
  (1,'開班',NULL),(2,'支援',NULL),(3,'收班',NULL),(4,'休息','這段班可以中間休息半小時');
 ALTER TABLE schedule_tag ALTER COLUMN tag_id RESTART WITH 5;
+
+-- 052：庫存改成各店自己的；測試資料全部是前鎮店（store_id 1）
+INSERT INTO store_inventory (store_id,inventory_id,book_qty,safety_stock)
+ SELECT 1, inventory_id, book_qty, safety_stock FROM inventory;

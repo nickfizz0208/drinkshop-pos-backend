@@ -12,14 +12,16 @@ import java.util.List;
 @RequestMapping("/api/staff")
 public class StaffController {
     private final PosRepository pos;
-    public StaffController(PosRepository pos) { this.pos = pos; }
+    private final com.example.drinkshop.service.CurrentStore stores;
+    public StaffController(PosRepository pos, com.example.drinkshop.service.CurrentStore stores) { this.pos = pos; this.stores = stores; }
 
     public record StaffOption(long staffId, String name, String level) {}
 
-    /** GET /api/staff */
+    /** GET /api/staff：只列出目前登入帳號那間店的員工（052）。 */
     @GetMapping
     List<StaffOption> list() {
-        return pos.rows("SELECT staff_id, name, level FROM staff_account WHERE active = TRUE AND level <> 'POS' ORDER BY staff_id")
+        return pos.rows("SELECT staff_id, name, level FROM staff_account WHERE active = TRUE AND level <> 'POS' AND store_id = ? ORDER BY staff_id",
+                stores.id())
             .stream()
             .map(r -> new StaffOption(PosRepository.number(r, "staff_id"), (String) r.get("name"), (String) r.get("level")))
             .toList();

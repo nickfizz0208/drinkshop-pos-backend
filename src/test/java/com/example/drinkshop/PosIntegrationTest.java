@@ -64,8 +64,8 @@ class PosIntegrationTest {
         }
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"),new ClassPathResource("data-h2.sql")).execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'test_staff',?,'門市 POS','POS',TRUE)",passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,pin_hash,active) VALUES (11,'test_manager',?,'測試店長','MANAGER',?,TRUE)",passwords.encode(PASSWORD),passwords.encode("654321"));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'test_staff',?,'門市 POS','POS',TRUE)",passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,pin_hash,active) VALUES (1,11,'test_manager',?,'測試店長','MANAGER',?,TRUE)",passwords.encode(PASSWORD),passwords.encode("654321"));
         Path photos=Path.of("build/test-photos");
         if(Files.isDirectory(photos)) try(var files=Files.list(photos)) {
             for(Path file:files.toList()) Files.deleteIfExists(file);
@@ -90,7 +90,7 @@ class PosIntegrationTest {
         return mvc.perform(post("/api/orders/"+order+"/items/"+item+"/status").with(login("test_staff",PASSWORD))
             .contentType("application/json").content(json.writeValueAsBytes(new ChangeStatus(next))));
     }
-    private double stock(long id) { return jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=?",Double.class,id); }
+    private double stock(long id) { return jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=?",Double.class,id); }
     private int countOrders() { return jdbc.queryForObject("SELECT COUNT(*) FROM pos_order",Integer.class); }
 
     @Test void swaggerDocumentsApiAndBearerAuthenticationWithoutLogin() throws Exception {
@@ -115,7 +115,7 @@ class PosIntegrationTest {
     }
     // 權限分級：櫃台作業只限 POS 共用帳號，店長、一般員工的個人帳號都是 403
     @Test void counterWorkIsPosOnly() throws Exception {
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (12,'test_clerk',?,'一般員工','STAFF',TRUE)",passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'test_clerk',?,'一般員工','STAFF',TRUE)",passwords.encode(PASSWORD));
         for(String user:List.of("test_clerk","test_manager")) {
             mvc.perform(get("/api/orders").with(login(user,PASSWORD))).andExpect(status().isForbidden());
             mvc.perform(post("/api/orders").with(login(user,PASSWORD)).contentType("application/json").content("{}")).andExpect(status().isForbidden());
@@ -274,7 +274,7 @@ class PosIntegrationTest {
     }
     @Test void zeroBookStockDoesNotBlockOrder() throws Exception {
         // 帳面不準（以盤點為準），所以帳面是 0 也照樣可以點，也不會變負數
-        double before=stock(1); jdbc.update("UPDATE inventory SET book_qty=0 WHERE inventory_id=6");
+        double before=stock(1); jdbc.update("UPDATE store_inventory SET book_qty=0 WHERE store_id=1 AND inventory_id=6");
         mvc.perform(post("/api/orders").with(login("test_staff",PASSWORD)).contentType("application/json")
             .content(json.writeValueAsBytes(request(item(1,1,List.of()),item(3,1,List.of(1L)))))).andExpect(status().isOk());
         assertEquals(before,stock(1)); assertEquals(0,stock(6)); assertEquals(5,countOrders());
@@ -353,7 +353,7 @@ class PosIntegrationTest {
             .content(json.writeValueAsBytes(tree))).andExpect(status().isBadRequest());
     }
     @Test void concurrentCheckoutsBothSucceedWithoutTouchingStock() throws Exception {
-        jdbc.update("UPDATE inventory SET book_qty=1 WHERE inventory_id=1");
+        jdbc.update("UPDATE store_inventory SET book_qty=1 WHERE store_id=1 AND inventory_id=1");
         try(var pool=Executors.newFixedThreadPool(2)) {
             var ready=new CountDownLatch(2); var start=new CountDownLatch(1);
             Callable<Integer> work=()->{ready.countDown();start.await();try {

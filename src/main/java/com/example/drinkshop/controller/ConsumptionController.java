@@ -12,21 +12,26 @@ import java.util.Map;
  * （份數 × prep_item_ingredient.qty；材料是別的半成品不算，它的原料在做它時已經記過）。
  * 半成品（prep_item，編號 100000＋prep_id、單位「份」）的消耗由訂單計算，只看份數、不再換算成原料，和原料分開列。
  * 另外列出門市原料報廢紀錄（raw_material_wastage）。
+ * 分店（052）：只算登入帳號那間店的。
  */
 @RestController
 @RequestMapping("/api/inventory-consumption")
 public class ConsumptionController {
 
     private final JdbcTemplate jdbc;
+    private final com.example.drinkshop.service.CurrentStore stores;
 
-    public ConsumptionController(JdbcTemplate jdbc) {
+    public ConsumptionController(JdbcTemplate jdbc, com.example.drinkshop.service.CurrentStore stores) {
         this.jdbc = jdbc;
+        this.stores = stores;
     }
 
     @GetMapping
     public Map<String, Object> getMonthlyConsumption(
             @RequestParam(name = "year", defaultValue = "2026") int year,
             @RequestParam(name = "month", defaultValue = "11") int month) {
+        // 分店（052）：只算登入帳號那間店的訂單、備料、報廢、庫存；分店編號是 long，直接寫進 SQL
+        String store = Long.toString(stores.id());
 
         // 舊單紙杯（historical_cups）：依當時扣料快照 deducted_inventory_json 計算，避免現行配方缺少杯材或重算。
         String sql = """
@@ -39,7 +44,7 @@ public class ConsumptionController {
                 JOIN inventory i ON i.name LIKE '%紙杯%' AND JSON_CONTAINS_PATH(
                     oi.deducted_inventory_json, 'one', CONCAT('$."', i.inventory_id, '"'))
                 WHERE o.status != 'CANCELLED' AND oi.status != 'CANCELLED'
-                  AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
+                  AND o.store_id = {S} AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
             )
             SELECT 
                 DATE_FORMAT(c.business_date, '%Y-%m-%d') AS business_date,
@@ -61,7 +66,7 @@ public class ConsumptionController {
                 JOIN prep_item p ON p.prep_id = pr.prep_id
                 WHERE o.status != 'CANCELLED' AND oi.status != 'CANCELLED'
                   AND pr.prep_id IS NOT NULL
-                  AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
+                  AND o.store_id = {S} AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
                 GROUP BY o.business_date, p.prep_id, p.name
 
                 UNION ALL
@@ -79,7 +84,7 @@ public class ConsumptionController {
                 JOIN prep_item p ON p.prep_id = t.prep_id
                 WHERE o.status != 'CANCELLED' AND oi.status != 'CANCELLED'
                   AND t.prep_id IS NOT NULL
-                  AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
+                  AND o.store_id = {S} AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
                 GROUP BY o.business_date, p.prep_id, p.name
 
                 UNION ALL
@@ -96,7 +101,7 @@ public class ConsumptionController {
                 JOIN inventory i ON i.inventory_id = pr.inventory_id
                 WHERE o.status != 'CANCELLED' AND oi.status != 'CANCELLED'
                   AND pr.inventory_id IS NOT NULL
-                  AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
+                  AND o.store_id = {S} AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
                   AND NOT EXISTS (SELECT 1 FROM historical_cups h WHERE h.item_id = oi.item_id AND h.inventory_id = pr.inventory_id)
                 GROUP BY o.business_date, i.inventory_id, i.name, i.base_unit
 
@@ -115,7 +120,7 @@ public class ConsumptionController {
                 JOIN inventory i ON i.inventory_id = t.inventory_id
                 WHERE o.status != 'CANCELLED' AND oi.status != 'CANCELLED'
                   AND t.inventory_id IS NOT NULL
-                  AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
+                  AND o.store_id = {S} AND YEAR(o.business_date) = ? AND MONTH(o.business_date) = ?
                 GROUP BY o.business_date, i.inventory_id, i.name, i.base_unit
 
                 UNION ALL
@@ -129,7 +134,7 @@ public class ConsumptionController {
                 FROM prep_batch b
                 JOIN prep_item_ingredient g ON g.prep_id = b.prep_id
                 JOIN inventory i ON i.inventory_id = g.inventory_id
-                WHERE YEAR(b.business_date) = ? AND MONTH(b.business_date) = ?
+                WHERE b.store_id = {S} AND YEAR(b.business_date) = ? AND MONTH(b.business_date) = ?
                 GROUP BY b.business_date, i.inventory_id, i.name, i.base_unit
 
                 UNION ALL
@@ -148,7 +153,7 @@ public class ConsumptionController {
             ORDER BY c.business_date ASC, c.material_id ASC
         """;
 
-        List<Map<String, Object>> records = jdbc.queryForList(sql, year, month, year, month, year, month, year, month, year, month, year, month);
+        List<Map<String, Object>> records = jdbc.queryForList(sql.replace("{S}", store), year, month, year, month, year, month, year, month, year, month, year, month);
 
         List<Map<String, Object>> allMaterials = jdbc.queryForList("""
             SELECT (100000 + p.prep_id) AS inventory_id, p.name AS name, '份' AS base_unit,
@@ -156,15 +161,16 @@ public class ConsumptionController {
             FROM prep_item p
             UNION ALL
             SELECT i.inventory_id AS inventory_id, i.name AS name, COALESCE(i.base_unit, '份') AS base_unit,
-                   COALESCE(i.book_qty, 0.00) AS book_qty, COALESCE(i.safety_stock, 0.00) AS safety_stock,
+                   COALESCE(si.book_qty, 0.00) AS book_qty, COALESCE(si.safety_stock, 0.00) AS safety_stock,
                    COALESCE(i.category, '未分類') AS category
             FROM inventory i
+            LEFT JOIN store_inventory si ON si.inventory_id = i.inventory_id AND si.store_id = {S}
             WHERE EXISTS (SELECT 1 FROM product_recipe pr WHERE pr.inventory_id = i.inventory_id)
                OR EXISTS (SELECT 1 FROM topping t WHERE t.inventory_id = i.inventory_id)
                OR EXISTS (SELECT 1 FROM prep_item_ingredient g WHERE g.inventory_id = i.inventory_id)
                OR i.name LIKE '%紙杯%'
             ORDER BY inventory_id
-        """);
+        """.replace("{S}", store));
 
         // 獨立查詢當月原料報廢損耗（每日彙總折線圖資料）
         List<Map<String, Object>> wastageRecords = jdbc.queryForList("""
@@ -177,18 +183,19 @@ public class ConsumptionController {
                 ROUND(SUM(w.quantity), 2) AS total_consumed
             FROM raw_material_wastage w
             JOIN inventory i ON i.inventory_id = w.inventory_id
-            WHERE YEAR(w.business_date) = ? AND MONTH(w.business_date) = ?
+            WHERE w.store_id = {S} AND YEAR(w.business_date) = ? AND MONTH(w.business_date) = ?
             GROUP BY w.business_date, w.inventory_id, i.name, i.base_unit
             ORDER BY w.business_date ASC, w.inventory_id ASC
-        """, year, month);
+        """.replace("{S}", store), year, month);
 
         List<Map<String, Object>> wastageMaterials = jdbc.queryForList("""
-            SELECT inventory_id, name, COALESCE(base_unit, '份') AS base_unit,
-                   COALESCE(book_qty, 0.00) AS book_qty, COALESCE(safety_stock, 0.00) AS safety_stock,
-                   COALESCE(category, '未分類') AS category
-            FROM inventory
-            ORDER BY inventory_id
-        """);
+            SELECT i.inventory_id, i.name, COALESCE(i.base_unit, '份') AS base_unit,
+                   COALESCE(si.book_qty, 0.00) AS book_qty, COALESCE(si.safety_stock, 0.00) AS safety_stock,
+                   COALESCE(i.category, '未分類') AS category
+            FROM inventory i
+            LEFT JOIN store_inventory si ON si.inventory_id = i.inventory_id AND si.store_id = {S}
+            ORDER BY i.inventory_id
+        """.replace("{S}", store));
 
         // 當月報廢損耗完整明細（含日期、報廢人姓名、原因、成本等）
         List<Map<String, Object>> wastageDetails = jdbc.queryForList("""
@@ -208,9 +215,9 @@ public class ConsumptionController {
             FROM raw_material_wastage w
             JOIN inventory i ON i.inventory_id = w.inventory_id
             LEFT JOIN staff_account s ON s.staff_id = w.reported_by
-            WHERE YEAR(w.business_date) = ? AND MONTH(w.business_date) = ?
+            WHERE w.store_id = {S} AND YEAR(w.business_date) = ? AND MONTH(w.business_date) = ?
             ORDER BY w.business_date DESC, w.wastage_id DESC
-        """, year, month);
+        """.replace("{S}", store), year, month);
 
         return Map.of(
             "year", year,

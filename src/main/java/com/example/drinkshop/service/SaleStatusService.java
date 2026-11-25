@@ -14,18 +14,21 @@ import static com.example.drinkshop.repository.PosRepository.flag;
  * 原料或半成品停售時，用到它的飲品與加料一起不能賣（點餐菜單不顯示、送單會擋）；
  * 飲品、加料自己的停售狀態不會被改寫，所以原料恢復販售後它們會自動恢復。
  * 半成品的材料可以是別的半成品（043）；每項材料的 link（044）決定它停售時要不要連動，link＝TRUE 會一路往上連動。
+ * 分店（052）：停售、售完是目前登入帳號那間店的。
  */
 @Service
 public class SaleStatusService {
     private final SaleStatusRepository repo;
-    public SaleStatusService(SaleStatusRepository repo) { this.repo = repo; }
+    private final CurrentStore stores;
+    public SaleStatusService(SaleStatusRepository repo, CurrentStore stores) { this.repo = repo; this.stores = stores; }
 
     @Transactional(readOnly = true)
     public SaleStatus status() {
+        long store = stores.id();
         // 原料
         Map<Long, String> invName = new LinkedHashMap<>(), invCategory = new HashMap<>();
         Set<Long> invStopped = new HashSet<>(), invHidden = new HashSet<>();
-        for (var r : repo.inventories()) {
+        for (var r : repo.inventories(store)) {
             long id = id(r, "inventory_id");
             if (!flag(r, "show_in_sale")) invHidden.add(id);
             invName.put(id, (String) r.get("name"));
@@ -38,7 +41,7 @@ public class SaleStatusService {
         Map<Long, List<Long>> prepInv = new HashMap<>(), prepSub = new HashMap<>();          // 全部材料（顯示用）
         Map<Long, List<Long>> linkInv = new HashMap<>(), linkSub = new HashMap<>();          // link＝TRUE 的材料（停售連動用，044）
         Map<Long, List<PrepIngredient>> prepIngredients = new HashMap<>();
-        for (var r : repo.preps()) {
+        for (var r : repo.preps(store)) {
             long id = id(r, "prep_id");
             prepName.put(id, (String) r.get("name"));
             prepCategory.put(id, (String) r.get("category"));
@@ -84,7 +87,7 @@ public class SaleStatusService {
         Map<Long, Set<Long>> prepUsedByProduct = new HashMap<>(), prepUsedByTopping = new HashMap<>();
 
         List<ProductStatus> products = new ArrayList<>();
-        for (var r : repo.products()) {
+        for (var r : repo.products(store)) {
             long pid = id(r, "product_id");
             List<Long> inv = productInv.getOrDefault(pid, List.of()), preps = productPrep.getOrDefault(pid, List.of());
             for (long i : inv) invUsedByProduct.computeIfAbsent(i, k -> new TreeSet<>()).add(pid);
@@ -100,7 +103,7 @@ public class SaleStatusService {
         }
 
         List<ToppingStatus> toppings = new ArrayList<>();
-        for (var r : repo.toppings()) {
+        for (var r : repo.toppings(store)) {
             long tid = id(r, "topping_id");
             Long inv = r.get("inventory_id") == null ? null : id(r, "inventory_id");
             Long prep = r.get("prep_id") == null ? null : id(r, "prep_id");
@@ -138,16 +141,17 @@ public class SaleStatusService {
     /** 一次儲存多項停售／恢復；任一項找不到就整批不存。 */
     @Transactional
     public SaleStatus update(Update request) {
+        long store = stores.id();
         int total = 0;
-        total += apply(Kind.INVENTORY, request.inventories());
-        total += apply(Kind.PREP, request.preps());
-        total += apply(Kind.PRODUCT, request.products());
-        total += apply(Kind.TOPPING, request.toppings());
+        total += apply(store, Kind.INVENTORY, request.inventories());
+        total += apply(store, Kind.PREP, request.preps());
+        total += apply(store, Kind.PRODUCT, request.products());
+        total += apply(store, Kind.TOPPING, request.toppings());
         if (request.soldOutProducts() != null) {
             Set<Long> seen = new HashSet<>();
             for (var change : request.soldOutProducts()) {
                 if (!seen.add(change.id())) throw ApiException.bad("飲品售完設定重複：" + change.id());
-                if (repo.setSoldOut(change.id(), change.soldOut()) == 0) throw ApiException.missing("找不到這個飲品：" + change.id());
+                if (repo.setSoldOut(store, change.id(), change.soldOut()) == 0) throw ApiException.missing("找不到這個飲品：" + change.id());
                 total++;
             }
         }
@@ -164,12 +168,12 @@ public class SaleStatusService {
         return status();
     }
 
-    private int apply(Kind kind, List<Change> changes) {
+    private int apply(long store, Kind kind, List<Change> changes) {
         if (changes == null || changes.isEmpty()) return 0;
         Set<Long> seen = new HashSet<>();
         for (var c : changes) {
             if (!seen.add(c.id())) throw ApiException.bad(kind.label + "重複：" + c.id());
-            if (repo.setOnSale(kind, c.id(), c.onSale()) == 0) throw ApiException.missing("找不到這個" + kind.label + "：" + c.id());
+            if (repo.setOnSale(kind, store, c.id(), c.onSale()) == 0) throw ApiException.missing("找不到這個" + kind.label + "：" + c.id());
         }
         return changes.size();
     }

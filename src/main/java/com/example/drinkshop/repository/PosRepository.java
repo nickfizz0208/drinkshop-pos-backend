@@ -38,7 +38,8 @@ public class PosRepository {
     public Optional<Staff> staff(String username) {
         return jdbc.query("SELECT * FROM staff_account WHERE username=?", (r,n) ->
             new Staff(r.getLong("staff_id"),r.getString("username"),r.getString("password_hash"),
-                r.getString("name"),r.getString("level"),r.getString("pin_hash"),r.getBoolean("active")), username)
+                r.getString("name"),r.getString("level"),r.getString("pin_hash"),r.getBoolean("active"),
+                (Long) r.getObject("store_id", Long.class)), username)
             .stream().findFirst();
     }
     public Map<String,Object> product(long id) { return one("SELECT * FROM product WHERE product_id=?", id); }

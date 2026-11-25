@@ -12,6 +12,10 @@ public class ShiftStaff {
     @Column(name = "shift_staff_id")
     private Long id;
 
+    // 分店（052）
+    @Column(name = "store_id", nullable = false, updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
     @Column(name = "business_date", nullable = false, updatable = false)
     private LocalDate businessDate;
 
@@ -39,8 +43,8 @@ public class ShiftStaff {
 
     protected ShiftStaff() {}
 
-    public ShiftStaff(LocalDate businessDate, Long staffId, LocalDateTime clockInAt) {
-        this.businessDate = businessDate; this.staffId = staffId; this.clockInAt = clockInAt;
+    public ShiftStaff(Long storeId, LocalDate businessDate, Long staffId, LocalDateTime clockInAt) {
+        this.storeId = storeId; this.businessDate = businessDate; this.staffId = staffId; this.clockInAt = clockInAt;
     }
 
     public Long getId() { return id; }

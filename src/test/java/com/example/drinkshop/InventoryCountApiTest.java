@@ -49,12 +49,14 @@ class InventoryCountApiTest {
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"), new ClassPathResource("data-h2.sql"))
                 .execute(dataSource);
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (10,'c_staff',?,'盤點員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (11,'c_other',?,'另一員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (12,'c_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'c_staff',?,'盤點員工','STAFF',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'c_other',?,'另一員工','STAFF',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'c_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
         // 固定帳面數量與成本，讓差異好算
-        jdbc.update("UPDATE inventory SET book_qty=100, unit_cost=2 WHERE inventory_id=1");
-        jdbc.update("UPDATE inventory SET book_qty=100, unit_cost=NULL WHERE inventory_id=5");
+        jdbc.update("UPDATE inventory SET unit_cost=2 WHERE inventory_id=1");
+        jdbc.update("UPDATE store_inventory SET book_qty=100 WHERE store_id=1 AND inventory_id=1");
+        jdbc.update("UPDATE inventory SET unit_cost=NULL WHERE inventory_id=5");
+        jdbc.update("UPDATE store_inventory SET book_qty=100 WHERE store_id=1 AND inventory_id=5");
     }
 
     private ResultActions submit(String user, String body) throws Exception {
@@ -83,9 +85,9 @@ class InventoryCountApiTest {
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_count_line", Integer.class));
         assertEquals("月底盤點", jdbc.queryForObject("SELECT note FROM inventory_count", String.class));
         // 帳面庫存改成實點數量（盤點前的帳面 100 留在明細）；原料主檔的「最新盤點」欄位更新成這次
-        assertEquals(0, new BigDecimal("95").compareTo(jdbc.queryForObject("SELECT book_qty FROM inventory WHERE inventory_id=1", BigDecimal.class)));
-        assertEquals(0, new BigDecimal("95").compareTo(jdbc.queryForObject("SELECT reported_qty FROM inventory WHERE inventory_id=1", BigDecimal.class)));
-        assertEquals(10L, jdbc.queryForObject("SELECT reported_by FROM inventory WHERE inventory_id=1", Long.class));
+        assertEquals(0, new BigDecimal("95").compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1", BigDecimal.class)));
+        assertEquals(0, new BigDecimal("95").compareTo(jdbc.queryForObject("SELECT reported_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1", BigDecimal.class)));
+        assertEquals(10L, jdbc.queryForObject("SELECT reported_by FROM store_inventory WHERE store_id=1 AND inventory_id=1", Long.class));
         // 之後成本改了，舊紀錄的差異金額不變
         jdbc.update("UPDATE inventory SET unit_cost=9 WHERE inventory_id=1");
         mvc.perform(get("/api/inventory-counts").with(login("c_staff", PASSWORD)))
@@ -113,7 +115,7 @@ class InventoryCountApiTest {
         submit("c_staff", "{\"requestId\":\"" + id + "\",\"typeId\":1,\"lines\":[{\"inventoryId\":1,\"countedQty\":90},{\"inventoryId\":999,\"countedQty\":1}]}")
                 .andExpect(status().isNotFound());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_count", Integer.class));
-        assertEquals(null, jdbc.queryForObject("SELECT reported_qty FROM inventory WHERE inventory_id=1", BigDecimal.class));
+        assertEquals(null, jdbc.queryForObject("SELECT reported_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1", BigDecimal.class));
         // 同一項重複、負數、超過兩位小數、空清單、前端帶 staffId：400
         submit("c_staff", "{\"requestId\":\"" + id + "\",\"typeId\":1,\"lines\":[{\"inventoryId\":1,\"countedQty\":1},{\"inventoryId\":1,\"countedQty\":2}]}").andExpect(status().isBadRequest());
         submit("c_staff", "{\"requestId\":\"" + id + "\",\"typeId\":1,\"lines\":[{\"inventoryId\":1,\"countedQty\":-1}]}").andExpect(status().isBadRequest());
@@ -149,14 +151,15 @@ class InventoryCountApiTest {
     @Test
     void displayByPackIsReturnedForCountPageAndInventoryList() throws Exception {
         // 芒果：1 籃 = 30 顆，畫面用「幾籃幾顆」顯示；資料庫存顆數
-        jdbc.update("INSERT INTO inventory (inventory_id,name,base_unit,pack_unit,per_pack,book_qty,safety_stock,display_by_pack) VALUES (20,'芒果','顆','籃',30,153,60,TRUE)");
+        jdbc.update("INSERT INTO inventory (inventory_id,name,base_unit,pack_unit,per_pack,display_by_pack) VALUES (20,'芒果','顆','籃',30,TRUE)");
+        jdbc.update("INSERT INTO store_inventory (store_id,inventory_id,book_qty,safety_stock) VALUES (1,20,153,60)");
         mvc.perform(get("/api/inventory-counts/items").with(login("c_staff", PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].displayByPack").value(false))
                 .andExpect(jsonPath("$[?(@.inventoryId == 20)].displayByPack").value(true))
                 .andExpect(jsonPath("$[?(@.inventoryId == 20)].bookQty").value(153.0));
         // 日結與報廢頁用的原料清單（POS 帳號）也帶這個設定
-        jdbc.update("INSERT INTO staff_account(staff_id,username,password_hash,name,level,active) VALUES (13,'c_pos2',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,13,'c_pos2',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
         mvc.perform(get("/api/inventories").with(login("c_pos2", PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.inventoryId == 20)].displayByPack").value(true))

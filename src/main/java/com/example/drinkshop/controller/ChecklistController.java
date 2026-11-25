@@ -25,8 +25,9 @@ public class ChecklistController {
 
     /** GET /api/checklist/items?includeInactive=true */
     @GetMapping("/items")
-    List<ItemResponse> items(@RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive) {
-        return checklist.listItems(includeInactive);
+    List<ItemResponse> items(@RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive,
+                             java.security.Principal principal) {
+        return checklist.listItems(includeInactive, principal.getName());
     }
 
     /** POST /api/checklist/items */

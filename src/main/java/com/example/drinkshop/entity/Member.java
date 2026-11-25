@@ -9,9 +9,15 @@ import java.time.LocalDateTime;
 public class Member {
     public enum GeoSource { GEOCODE, MANUAL }
 
-    @Id
-    @Column(length = 20)
-    private String phone; // 主鍵是電話，由店員輸入，不自動產生
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "member_id")
+    private Long memberId;
+    // 分店（052）
+    @Column(name = "store_id", nullable = false, updatable = false)
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
+    @Column(length = 20, nullable = false)
+    private String phone; // 同一間店不能重複，由店員輸入
 
     @Column(nullable = false, length = 50)
     private String name;
@@ -39,7 +45,8 @@ public class Member {
 
     protected Member() {} // JPA 需要無參數建構子
 
-    public Member(String phone, String name) {
+    public Member(Long storeId, String phone, String name) {
+        this.storeId = storeId;
         this.phone = phone;
         this.name = name;
     }

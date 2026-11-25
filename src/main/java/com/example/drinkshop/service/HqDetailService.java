@@ -33,7 +33,8 @@ public class HqDetailService {
      * from、to 不給＝今天。category、source、size 不給＝全部。
      */
     @Transactional(readOnly = true)
-    public Details details(LocalDate from, LocalDate to, String category, String source, String size) {
+    /** storeIds（052）：null 或空的＝全部分店合計；有給就只算這些分店（區域、縣市篩選）。 */
+    public Details details(LocalDate from, LocalDate to, String category, String source, String size, List<Long> storeIds) {
         LocalDate end = to != null ? to : (from != null ? from : LocalDate.now(clock));
         LocalDate start = from != null ? from : end;
         if (start.isAfter(end)) throw ApiException.bad("開始日期不能晚於結束日期");
@@ -49,6 +50,10 @@ public class HqDetailService {
         if (category != null && !category.isBlank()) { filter.append(" AND p.category = ?"); filterArgs.add(category.trim()); }
         if (source != null && !source.isBlank()) { filter.append(" AND o.source = ?"); filterArgs.add(source); }
         if (size != null && !size.isBlank()) { filter.append(" AND i.size = ?"); filterArgs.add(size); }
+        if (storeIds != null && !storeIds.isEmpty()) {
+            filter.append(" AND o.store_id IN (").append(String.join(",", Collections.nCopies(storeIds.size(), "?"))).append(")");
+            filterArgs.addAll(storeIds);
+        }
         String from_ = " FROM pos_order o JOIN order_item i ON i.order_id = o.order_id LEFT JOIN product p ON p.product_id = i.product_id"
             + " WHERE o.business_date BETWEEN ? AND ?" + filter;
 
