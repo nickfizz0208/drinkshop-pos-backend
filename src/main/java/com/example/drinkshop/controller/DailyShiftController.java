@@ -109,6 +109,21 @@ public class DailyShiftController {
         return ResponseEntity.ok(shift);
     }
 
+    /**
+     * 系統關班後，店長補記實際清點的現金（只能核對自己這間店的班次）
+     * POST /api/daily-shifts/{businessDate}/reconcile
+     */
+    @PostMapping("/{businessDate}/reconcile")
+    public DailyShift reconcile(
+            @PathVariable("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate,
+            @Valid @RequestBody com.example.drinkshop.dto.ReconcileCashRequest request,
+            Principal principal) {
+        var staff = posRepository.staff(principal.getName()).filter(com.example.drinkshop.entity.Staff::active)
+            .orElseThrow(() -> ApiException.forbidden("帳號已停用"));
+        if (!"MANAGER".equals(staff.level())) throw ApiException.forbidden("只有店長可確認清點");
+        return dailyShiftService.reconcileCash(stores.id(), businessDate, staff.id(), request.countedCash(), request.diffReason());
+    }
+
     // 開班、關班人員：一定要選，而且要是這間店的在職員工本人（POS 共用帳號不是人）
     private Long requirePerson(long storeId, Long staffId, String action) {
         if (staffId == null) throw ApiException.bad("請選擇" + action + "人員");

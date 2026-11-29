@@ -366,3 +366,30 @@ UPDATE product SET color_tone = NULL WHERE name = '紅茶拿鐵';   -- 改回自
 
 `055_store_admin.sql`：`store` 加上 `address`（地址）、`phone`（電話）、`updated_at`；新增 `store_audit_log`（分店修改紀錄：新增、修改、停用、重新啟用，誰、什麼時候、改了什麼）。總部在「分店管理」分頁新增和修改分店，地址可用 HERE 自動帶入外送起點座標。分店不能刪除、代碼不能改；停用的分店帳號不能登入，總部報表照樣看得到資料。可重複執行，需要先執行 054。
 
+## 單位備註（056）
+
+`056_inventory_unit_note.sql`：`inventory`、`prep_item` 加上 `unit_note`（基本單位的文字備註，例如「一包奶精一公斤」）。061 之後改用 `unit_size`，這欄只留轉不了的舊備註。
+
+## 封存一律停售（057）
+
+`057_archived_off_sale.sql`：`on_sale`、`show_in_sale` 任一個是 FALSE 的原料、半成品，兩個都改成 FALSE（＝封存）。總部只分「使用中／封存」，停售由各店決定。**執行前先檢查**原本「隱藏但還在用」的項目（例如珍珠），執行後會變成封存。
+
+## 半成品用量 3 位小數（058）
+
+`058_prep_qty_3_decimals.sql`：`prep_item_ingredient.qty` 改成 DECIMAL(11,3)。
+
+## 加料用量（059）
+
+`059_topping_material_qty.sql`：`topping` 加上 `material_qty`（加一份扣多少材料，預設 1）。
+
+## 隨冰量配方（060）
+
+`060_liquid_by_ice.sql`：新增 `liquid_setting`（冰量表：各溫度冰量一杯的液體總量）；`product_recipe` 加上 `liquid`（這項材料隨冰量）；`topping` 加上 `liquid_deduct`（加一份扣多少液體）。
+
+## 每單位大小（061）
+
+`061_unit_size.sql`：`inventory`、`prep_item` 加上 `unit_size`、`unit_size_unit`（g 或 ml），並把 `unit_note` 裡看得懂的寫法（例如「1公升」→ 1000 ml）轉過去；轉不了的留在備註，畫面會提示重填。
+
+## 系統關班與現金清點（062）
+
+啟動此版後端前，請先執行 055 之後的更新檔，再執行 `062_system_close_cash.sql`。此檔調整 `daily_shift` 的 CHECK 約束，允許系統關班的清點金額與人員為空，可重複執行。系統保存應有現金，店長由「關班對帳」選日期後確認實點，有差額時必須填原因。確認記錄保存在既有欄位，包含店長編號與確認時間。同筆同內容重試會回原結果，其餘覆寫會被拒絕。舊版系統關班紀錄會顯示待清點，店長逐筆確認後更新。此更新檔只變更約束，共用資料庫執行前需取得專案負責人授權。
