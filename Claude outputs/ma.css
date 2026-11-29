@@ -1,0 +1,647 @@
+@charset "UTF-8";
+.material-admin {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  padding: 18px 20px;
+}
+
+.toolbar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.count {
+  margin: 0;
+  font-weight: 600;
+}
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.filters input[type=search] {
+  flex: 1 1 220px;
+  width: auto;
+  min-height: 40px;
+  padding: 6px 12px;
+}
+.filters select {
+  width: auto;
+  min-width: 130px;
+  min-height: 40px;
+  padding: 6px 10px;
+}
+.filters .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.error-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #9b3e31;
+}
+.error-box p {
+  margin: 0;
+}
+
+.state-box {
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  table-layout: fixed;
+  /* 成本（靠右）和用在之間留空隙，數字不會黏在一起 */
+  /* 文字和標籤排在同一行，每列高度一致 */
+}
+.data-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+.data-table td {
+  padding: 12px 10px;
+  border-bottom: 1px solid #eef2ec;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.data-table th.num {
+  text-align: right;
+}
+.data-table .gap {
+  padding-left: 28px;
+}
+.data-table .inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.data-table .inline > .unit-note {
+  min-width: 0;
+}
+.data-table .inline > .pill,
+.data-table .inline > .tag {
+  flex-shrink: 0;
+}
+.data-table tbody tr {
+  cursor: pointer;
+}
+.data-table tbody tr:hover,
+.data-table tbody tr:focus-visible {
+  background: #f3f8f4;
+  outline: none;
+}
+.data-table tr.off td {
+  color: #8a978e;
+}
+.data-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.data-table .usage {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.data-table .unit-note {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.data-table td > strong + .unit-note {
+  display: block;
+  margin-top: 2px;
+}
+.data-table .tag {
+  margin-left: 0;
+}
+.data-table .ingredients {
+  line-height: 1.6;
+  white-space: normal;
+}
+.data-table .empty {
+  text-align: center;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+/* 欄寬：表格太窄時左右捲動，不擠壓 */
+.inventory-table {
+  min-width: 980px;
+}
+.inventory-table .w-name {
+  width: 15%;
+}
+.inventory-table .w-category {
+  width: 9%;
+}
+.inventory-table .w-unit {
+  width: 11%;
+}
+.inventory-table .w-pack {
+  width: 17%;
+}
+.inventory-table .w-cost {
+  width: 10%;
+}
+.inventory-table .w-usage {
+  width: 16%;
+}
+.inventory-table .w-status {
+  width: 15%;
+}
+.inventory-table .w-action {
+  width: 7%;
+}
+
+/* 「顯示封存」切換鈕：按下時是深灰底 */
+.toggle-archived.active {
+  background: #4f5853;
+  border-color: #4f5853;
+  color: #fff;
+}
+
+/* 半成品：分類一次看一個，卡片排列 */
+.category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.category-chip {
+  min-height: 40px;
+  padding: 6px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--text-main);
+  font-weight: 600;
+  cursor: pointer;
+}
+.category-chip small {
+  margin-left: 4px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.category-chip:hover:not(.active) {
+  background: #f3f8f4;
+}
+.category-chip.active {
+  background: #1c4b35;
+  border-color: #1c4b35;
+  color: #fff;
+}
+.category-chip.active small {
+  color: #d8e8dd;
+}
+
+.search-note {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.prep-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+}
+.prep-cards > .state-box {
+  grid-column: 1/-1;
+}
+
+.prep-card {
+  display: flex;
+  align-items: flex-start;
+  background: #fff;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.prep-card:hover {
+  background: #f8faf6;
+}
+.prep-card.off .prep-title strong, .prep-card.off .prep-recipe {
+  color: #8a978e;
+}
+
+.prep-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--text-main);
+  text-align: start;
+  cursor: pointer;
+}
+.prep-main:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+  border-radius: 16px;
+}
+
+.prep-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.prep-title strong {
+  font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prep-meta,
+.prep-usage {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.prep-recipe {
+  font-size: 0.88rem;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.prep-recipe.muted {
+  color: var(--text-muted);
+}
+
+.prep-edit {
+  flex-shrink: 0;
+  margin: 14px 14px 0 0;
+  min-height: 40px;
+  padding-inline: 16px;
+}
+
+.pill {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  background: #e3f1e6;
+  color: #1c6b3f;
+  white-space: nowrap;
+}
+.pill[data-state=archived] {
+  background: #eceeed;
+  color: #6b7570;
+}
+
+/* 狀態三選一 */
+.state-field {
+  border: 0;
+  padding: 0;
+  margin: 4px 0 14px;
+  display: grid;
+  gap: 8px;
+}
+.state-field legend {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.state-field small {
+  font-size: 0.8rem;
+}
+
+.state-options {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.state-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+  /* 隱藏的單選鈕：全站 input 預設 width: 100%，要縮到 1px，不然會撐出視窗外、出現橫向捲軸 */
+}
+.state-option input {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.state-option:focus-within {
+  outline: 2px solid var(--primary-accent);
+  outline-offset: 2px;
+}
+.state-option.selected[data-state=active] {
+  background: #e3f1e6;
+  border-color: #1c6b3f;
+  color: #1c6b3f;
+}
+.state-option.selected[data-state=archived] {
+  background: #eceeed;
+  border-color: #6b7570;
+  color: #4f5853;
+}
+
+.tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  background: #eef2ec;
+  color: #4f6356;
+  white-space: nowrap;
+}
+
+.link-text {
+  color: var(--primary-accent);
+}
+
+/* 表單 */
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.form-row.three {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.check-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+.check-field small {
+  font-weight: 400;
+  flex-basis: 100%;
+  padding-left: 26px;
+  margin-top: -4px;
+}
+
+/* 半成品編輯：左右兩欄，盡量不用捲動；材料很多時只有右欄自己捲 */
+.prep-form {
+  min-height: 0;
+  overflow: auto;
+  padding-block: 18px;
+}
+
+.prep-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 28px;
+  margin: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.prep-col {
+  min-width: 0;
+  min-height: 0;
+}
+
+.prep-info {
+  display: flex;
+  flex-direction: column;
+  /* 製作步驟填滿左欄剩下的高度 */
+}
+.prep-info .field {
+  margin-bottom: 12px;
+}
+.prep-info input:not([type=checkbox]):not([type=radio]) {
+  min-height: 40px;
+  padding-block: 8px;
+}
+.prep-info .state-field.compact {
+  margin: 0 0 12px;
+  gap: 0;
+}
+.prep-info .state-field.compact legend {
+  margin-bottom: 6px;
+}
+.prep-info .state-field.compact .state-option {
+  min-height: 40px;
+}
+.prep-info .archived-note {
+  margin: -4px 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f1f2f1;
+  color: #4f5853;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.prep-info .steps-field {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+.prep-info .steps-field textarea {
+  flex: 1 1 auto;
+  min-height: 96px;
+}
+.prep-info .state-field {
+  margin-bottom: 0;
+}
+
+.prep-lines {
+  display: flex;
+  flex-direction: column;
+  padding-left: 28px;
+  border-left: 1px solid var(--border-color);
+}
+.prep-lines .lines-head {
+  margin-top: 0;
+}
+.prep-lines .field-hint {
+  margin-top: 8px;
+}
+
+.lines-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* 原料編輯的右欄（單位、大小、包裝）：跟半成品的材料欄一樣左邊一條分隔線 */
+.unit-col {
+  padding-left: 28px;
+  border-left: 1px solid var(--border-color);
+}
+.unit-col .old-note {
+  display: block;
+  margin: -4px 0 12px;
+}
+.unit-col .alert.warning {
+  margin: 0 0 12px;
+}
+
+@media (max-width: 860px) {
+  .prep-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    height: auto;
+  }
+  .prep-lines,
+  .unit-col {
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--border-color);
+    padding-top: 16px;
+  }
+  .lines-scroll {
+    overflow: visible;
+  }
+}
+.lines-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.lines-head small {
+  font-weight: 400;
+  margin-left: 6px;
+}
+
+.line-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 36px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.line-row select {
+  min-height: 40px;
+  padding: 6px 10px;
+}
+.line-row .qty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  /* 單位＋一單位的量，例如「包（1公斤）」；太長就截斷，滑鼠移上去看完整 */
+}
+.line-row .qty input {
+  flex: none;
+  width: 96px;
+  min-height: 40px;
+  padding: 6px 8px;
+}
+.line-row .qty .unit {
+  flex: none;
+  width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.line-row .qty .unit small {
+  font-size: 0.78rem;
+}
+.line-row .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.line-row .icon-button.small {
+  width: 36px;
+  height: 36px;
+  font-size: 18px;
+}
+
+@media (max-width: 600px) {
+  .form-row,
+  .form-row.three {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .line-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+/* 每單位大小：數字＋公克／毫升 */
+.size-input {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.size-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.size-input select {
+  flex: none;
+  width: auto;
+  min-width: 84px;
+}
+
+.old-note {
+  color: #8a6335;
+  font-weight: 400;
+  font-size: 0.78rem;
+}

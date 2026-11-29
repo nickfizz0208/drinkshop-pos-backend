@@ -21,8 +21,14 @@ public class ProductRepository {
     // 上架、而且最低可看等級在 levels 裡的飲品；keyword、category 是 null 就不篩
     // 全部用 ? 參數，不把使用者輸入直接接進 SQL
     public List<Product> search(List<String> levels, String keyword, String category) {
+        return search(levels, keyword, category, false);
+    }
+
+    /** includeArchived：連封存（on_sale = FALSE）的飲品也列出來（總部「顯示封存」用）。 */
+    public List<Product> search(List<String> levels, String keyword, String category, boolean includeArchived) {
         if (levels.isEmpty()) return List.of();
-        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM product WHERE on_sale=TRUE AND min_view_level IN (")
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM product WHERE "
+            + (includeArchived ? "" : "on_sale=TRUE AND ") + "min_view_level IN (")
             .append(String.join(",", Collections.nCopies(levels.size(), "?"))).append(")");
         List<Object> args = new ArrayList<>(levels);
         if (keyword != null) {
@@ -53,7 +59,9 @@ public class ProductRepository {
     /** 一杯飲品的材料清單：一列是原料或半成品；半成品附上它由哪些原料、半成品（043）做成（以「、」分隔）。 */
     public List<Map<String, Object>> materials(long productId) {
         return jdbc.queryForList("""
-            SELECT r.inventory_id, r.prep_id, r.portions, COALESCE(i.name, x.name) AS name,
+            SELECT r.inventory_id, r.prep_id, r.portions, r.liquid, COALESCE(i.name, x.name) AS name,
+                   COALESCE(i.unit_size, x.unit_size) AS unit_size, COALESCE(i.unit_size_unit, x.unit_size_unit) AS unit_size_unit,
+                   CASE WHEN r.prep_id IS NOT NULL THEN '份' ELSE i.base_unit END AS unit,
                    (SELECT GROUP_CONCAT(COALESCE(pi.name, sp.name) ORDER BY g.line_id SEPARATOR '、')
                       FROM prep_item_ingredient g
                       LEFT JOIN inventory pi ON pi.inventory_id = g.inventory_id
@@ -92,10 +100,12 @@ public class ProductRepository {
             SELECT 'PREP' AS kind, x.prep_id AS id, x.name,
                    (SELECT GROUP_CONCAT(pi.name ORDER BY pi.inventory_id SEPARATOR '、')
                       FROM prep_item_ingredient g JOIN inventory pi ON pi.inventory_id = g.inventory_id
-                     WHERE g.prep_id = x.prep_id) AS made_from
+                     WHERE g.prep_id = x.prep_id) AS made_from,
+                   '份' AS unit, x.unit_size, x.unit_size_unit
             FROM prep_item x
             UNION ALL
-            SELECT 'INVENTORY' AS kind, i.inventory_id AS id, i.name, NULL AS made_from
+            SELECT 'INVENTORY' AS kind, i.inventory_id AS id, i.name, NULL AS made_from,
+                   i.base_unit AS unit, i.unit_size, i.unit_size_unit
             FROM inventory i
             ORDER BY kind DESC, id
             """);

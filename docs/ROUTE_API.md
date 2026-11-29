@@ -7,6 +7,7 @@
 |---|---|---|
 | GET | `/api/members/{phone}/route` | 會員外送路線。會員沒有座標時，用地址向 HERE 計算並存回（`geoSource=GEOCODE`）。 |
 | POST | `/api/route` | body `{ "lat": 22.6, "lng": 120.3 }`，任意終點的路線（「只用於這張單」）。 |
+| POST | `/api/route/address` | body `{ "address": "高雄市前鎮區中山二路1號" }`，外送時臨時改地址（「只用於這張單」）：以分店附近優先轉座標，再回傳路線；`label` 是比對到的地址，`needsReview` 為 true 時請在地圖上確認。會員資料不變。 |
 | POST | `/api/geo/reverse` | body 同上，回傳 `{ "label": "地址" }`，查不到時 label 為 null。 |
 
 路線回應：

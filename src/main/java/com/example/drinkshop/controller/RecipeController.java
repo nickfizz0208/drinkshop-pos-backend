@@ -18,9 +18,11 @@ public class RecipeController {
     // GET /api/recipes?q=奶茶&category=奶茶
     @GetMapping
     List<RecipeSummary> list(Principal principal, @RequestParam(name = "q", required = false) String q,
-                             @RequestParam(name = "category", required = false) String category, HttpServletResponse response) {
+                             @RequestParam(name = "category", required = false) String category,
+                             @RequestParam(name = "archived", defaultValue = "false") boolean archived, HttpServletResponse response) {
         noStore(response);
-        return recipes.list(principal.getName(), q, category);
+        // archived=true：連封存的飲品也列出來（只有總部有效）
+        return recipes.list(principal.getName(), q, category, archived);
     }
 
     // 分類下拉選單：只列出我看得到的飲品有哪些分類

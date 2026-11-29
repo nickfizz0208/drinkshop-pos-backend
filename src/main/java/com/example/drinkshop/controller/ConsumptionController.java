@@ -59,7 +59,7 @@ public class ConsumptionController {
                        (100000 + p.prep_id) AS material_id,
                        p.name AS material_name,
                        '份' AS unit,
-                       SUM(oi.qty * COALESCE(pr.portions, 1)) AS qty
+                       SUM(oi.qty * {PR_PORTIONS}) AS qty
                 FROM pos_order o
                 JOIN order_item oi ON oi.order_id = o.order_id
                 JOIN product_recipe pr ON pr.product_id = oi.product_id
@@ -71,12 +71,12 @@ public class ConsumptionController {
 
                 UNION ALL
 
-                -- 2. 訂單加料半成品消耗（topping -> prep_item，例如加料茶凍等）
+                -- 2. 訂單加料半成品消耗（topping -> prep_item，例如加料茶凍等；每份用 material_qty 份，059）
                 SELECT o.business_date,
                        (100000 + p.prep_id) AS material_id,
                        p.name AS material_name,
                        '份' AS unit,
-                       SUM(oi.qty * COALESCE(oit.qty, 1)) AS qty
+                       SUM(oi.qty * COALESCE(oit.qty, 1) * t.material_qty) AS qty
                 FROM pos_order o
                 JOIN order_item oi ON oi.order_id = o.order_id
                 JOIN order_item_topping oit ON oit.item_id = oi.item_id
@@ -94,7 +94,7 @@ public class ConsumptionController {
                        i.inventory_id AS material_id,
                        i.name AS material_name,
                        COALESCE(i.base_unit, '份') AS unit,
-                       SUM(oi.qty * COALESCE(pr.portions, 1)) AS qty
+                       SUM(oi.qty * {PR_PORTIONS}) AS qty
                 FROM pos_order o
                 JOIN order_item oi ON oi.order_id = o.order_id
                 JOIN product_recipe pr ON pr.product_id = oi.product_id
@@ -107,12 +107,12 @@ public class ConsumptionController {
 
                 UNION ALL
 
-                -- 4. 訂單加料直配原料（topping -> inventory，同一種加兩份就算兩份，039）
+                -- 4. 訂單加料直配原料（topping -> inventory，同一種加兩份就算兩份，039；每份用 material_qty，059）
                 SELECT o.business_date,
                        i.inventory_id AS material_id,
                        i.name AS material_name,
                        COALESCE(i.base_unit, '份') AS unit,
-                       SUM(oi.qty * COALESCE(oit.qty, 1)) AS qty
+                       SUM(oi.qty * COALESCE(oit.qty, 1) * t.material_qty) AS qty
                 FROM pos_order o
                 JOIN order_item oi ON oi.order_id = o.order_id
                 JOIN order_item_topping oit ON oit.item_id = oi.item_id
@@ -153,7 +153,7 @@ public class ConsumptionController {
             ORDER BY c.business_date ASC, c.material_id ASC
         """;
 
-        List<Map<String, Object>> records = jdbc.queryForList(sql.replace("{S}", store), year, month, year, month, year, month, year, month, year, month, year, month);
+        List<Map<String, Object>> records = jdbc.queryForList(sql.replace("{S}", store).replace("{PR_PORTIONS}", com.example.drinkshop.repository.LiquidSql.PORTIONS), year, month, year, month, year, month, year, month, year, month, year, month);
 
         List<Map<String, Object>> allMaterials = jdbc.queryForList("""
             SELECT (100000 + p.prep_id) AS inventory_id, p.name AS name, '份' AS base_unit,

@@ -35,16 +35,22 @@ public class RecipeService {
 
     // 列表＋搜尋＋分類篩選。keyword 會去掉前後空白，空字串當作沒有篩選
     public List<RecipeSummary> list(String username, String keyword, String category) {
+        return list(username, keyword, category, false);
+    }
+
+    /** archived：連封存的飲品也列出來；只有總部可以，其他等級傳了也照樣只看上架的。 */
+    public List<RecipeSummary> list(String username, String keyword, String category, boolean archived) {
         var staff = staff(username);
+        boolean includeArchived = archived && isHq(staff);
         String kw = blankToNull(keyword), cat = blankToNull(category);
         if (kw != null && kw.length() > 50)
             throw ApiException.bad("搜尋字最多 50 個字");
         if (cat != null && cat.length() > 30)
             throw ApiException.bad("分類名稱最多 30 個字");
         var withRecipe = productRepo.productIdsWithRecipe();
-        return productRepo.search(visibleLevels(staff), kw, cat).stream()
+        return productRepo.search(visibleLevels(staff), kw, cat, includeArchived).stream()
                 .map(p -> new RecipeSummary(p.productId(), p.name(), p.category(),
-                        withRecipe.contains(p.productId()) ? RecipeStatus.OK : RecipeStatus.MISSING))
+                        withRecipe.contains(p.productId()) ? RecipeStatus.OK : RecipeStatus.MISSING, !p.onSale()))
                 .toList();
     }
 
@@ -55,8 +61,8 @@ public class RecipeService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RecipeDetail detail(String username, long productId) {
         var staff = staff(username);
-        // 不存在、已下架：404
-        var p = productRepo.findById(productId).filter(Product::onSale)
+        // 不存在、已封存：404（總部看得到封存的，「顯示封存」時要能打開）
+        var p = productRepo.findById(productId).filter(x -> x.onSale() || isHq(staff))
                 .orElseThrow(() -> ApiException.missing("找不到這個飲品"));
         // 帳號等級是不認得的值（拼錯、空白）：403
         if (staff.level().isEmpty())
@@ -73,7 +79,8 @@ public class RecipeService {
             var kind = MaterialKind.valueOf(String.valueOf(r.get("kind")));
             String madeFrom = (String) r.get("made_from");
             options.add(new MaterialOption(kind, ((Number) r.get("id")).longValue(), String.valueOf(r.get("name")),
-                    kind == MaterialKind.PREP && madeFrom != null ? List.of(madeFrom.split("、")) : List.of()));
+                    kind == MaterialKind.PREP && madeFrom != null ? List.of(madeFrom.split("、")) : List.of(),
+                    (String) r.get("unit"), (BigDecimal) r.get("unit_size"), (String) r.get("unit_size_unit")));
         }
         return options;
     }
@@ -84,7 +91,7 @@ public class RecipeService {
         var level = editor.level().orElse(null);
         if (!editor.active() || (level != StaffLevel.MANAGER && level != StaffLevel.HQ))
             throw ApiException.forbidden("只有店長及總部帳號可以編輯配方");
-        var product = productRepo.findLocked(productId).filter(Product::onSale)
+        var product = productRepo.findLocked(productId).filter(x -> x.onSale() || level == StaffLevel.HQ)
             .orElseThrow(() -> ApiException.missing("找不到這個飲品"));
         var current = detail(product, editor);
 
@@ -158,7 +165,8 @@ public class RecipeService {
             materials.add(new RecipeMaterial(prep ? MaterialKind.PREP : MaterialKind.INVENTORY,
                     ((Number) r.get(prep ? "prep_id" : "inventory_id")).longValue(), String.valueOf(r.get("name")),
                     prep && madeFrom != null ? List.of(madeFrom.split("、")) : List.of(),
-                    (BigDecimal) r.get("portions")));
+                    (BigDecimal) r.get("portions"), Boolean.TRUE.equals(r.get("liquid")),
+                    (BigDecimal) r.get("unit_size"), (String) r.get("unit_size_unit"), (String) r.get("unit")));
         }
         String watermark = staff.name() + " " + staff.username() + " " + LocalDateTime.now(TAIPEI).format(TIME);
         var steps = blankToNull(p.recipeSteps());
@@ -186,6 +194,10 @@ public class RecipeService {
     }
 
     // 不分等級：所有 min_view_level 的飲品都列出；帳號等級是不認得的值 → 空的（什麼都看不到）
+    private static boolean isHq(StaffAccount staff) {
+        return staff.active() && staff.level().orElse(null) == StaffLevel.HQ;
+    }
+
     private List<String> visibleLevels(StaffAccount staff) {
         return staff.level().map(mine -> Arrays.stream(StaffLevel.values()).map(Enum::name).toList())
                 .orElse(List.of());

@@ -99,6 +99,9 @@ public class PosController {
     Map<String,Object> collect(@PathVariable("id") long id,@Valid @RequestBody Collect request,Principal principal) {
         return orders.collect(id,request,principal.getName());
     }
+    // 結帳就完成：已收款、還沒完成的訂單（改版前留下的待製作、製作中）直接完成
+    @PostMapping("/orders/{id}/complete")
+    Map<String,Object> complete(@PathVariable("id") long id,Principal principal) { return orders.complete(id,principal.getName()); }
     @PostMapping("/orders/{id}/items/{itemId}/status")
     Map<String,Object> status(@PathVariable("id") long id,@PathVariable("itemId") long itemId,@Valid @RequestBody ChangeStatus request,Principal principal) {
         return orders.changeStatus(id,itemId,request.status(),principal.getName());

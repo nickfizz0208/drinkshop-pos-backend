@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import com.example.drinkshop.service.HereService;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import static org.mockito.Mockito.*;
+import static org.hamcrest.Matchers.nullValue;
 import java.math.BigDecimal;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -195,6 +196,41 @@ class MemberApiTest {
             .andExpect(status().isBadRequest());
         verify(here, times(1)).route(any(), eq(lat), eq(lng));
         verify(here, times(1)).reverse(lat, lng);
+    }
+
+    @Test void routeToTypedAddressForThisOrderOnly() throws Exception {
+        var lat = new BigDecimal("22.62"); var lng = new BigDecimal("120.32");
+        when(here.geocode(eq("高雄市前鎮區中山二路1號"), any())).thenReturn(new HereService.GeoResult(lat, lng, "高雄市前鎮區中山二路1號", false));
+        when(here.route(any(), eq(lat), eq(lng))).thenReturn(new HereService.RouteResult(850, List.of("p")));
+        String before = jdbc.queryForObject("SELECT address FROM member WHERE phone='0900000001'", String.class);
+        as("test_staff", withJson(post("/api/route/address"), "{\"address\":\" 高雄市前鎮區中山二路1號 \"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.lat").value(22.62))
+            .andExpect(jsonPath("$.label").value("高雄市前鎮區中山二路1號"))
+            .andExpect(jsonPath("$.needsReview").value(false))
+            .andExpect(jsonPath("$.distanceM").value(850));
+        // 會員資料不變
+        assertEquals(before, jdbc.queryForObject("SELECT address FROM member WHERE phone='0900000001'", String.class));
+        as("test_staff", withJson(post("/api/route/address"), "{\"address\":\" \"}")).andExpect(status().isBadRequest());
+        mvc.perform(withJson(post("/api/route/address"), "{\"address\":\"x\"}")).andExpect(status().isUnauthorized());
+    }
+
+    @Test void changingMemberAddressDropsOldPinAndGeocodesTheNewOne() throws Exception {
+        var oldLat = new BigDecimal("22.6000000"); var oldLng = new BigDecimal("120.3000000");
+        jdbc.update("UPDATE member SET address='舊地址',lat=?,lng=?,geo_source='MANUAL' WHERE phone='0900000001'", oldLat, oldLng);
+        var lat = new BigDecimal("22.63"); var lng = new BigDecimal("120.33");
+        when(here.geocode(eq("新地址"), any())).thenReturn(new HereService.GeoResult(lat, lng, "新地址門牌", false));
+        when(here.route(any(), any(), any())).thenReturn(new HereService.RouteResult(900, List.of()));
+        String name = jdbc.queryForObject("SELECT name FROM member WHERE phone='0900000001'", String.class);
+        // 前端改地址時送回舊座標 → 後端把舊座標作廢
+        as("test_staff", withJson(put("/api/members/0900000001"),
+                "{\"name\":\"" + name + "\",\"address\":\"新地址\",\"lat\":22.6,\"lng\":120.3,\"note\":null}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.address").value("新地址"))
+            .andExpect(jsonPath("$.lat").value(nullValue()));
+        as("test_staff", get("/api/members/0900000001/route")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.lat").value(22.63))
+            .andExpect(jsonPath("$.geoSource").value("GEOCODE"));
     }
 
     @Test void memberGeocodeIsSavedAndReusedForNextRoute() throws Exception {

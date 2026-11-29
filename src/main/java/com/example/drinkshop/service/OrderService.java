@@ -30,6 +30,13 @@ public class OrderService {
     private final SaleStatusRepository sale;
     private final Clock clock;
     private final CurrentStore stores;
+    /**
+     * 結帳就完成（不經過待製作、製作中、待取餐）：已收款的新訂單直接是 PICKED_UP（畫面顯示「已完成」）；
+     * 未收款的停在 PENDING（未完成），收款後才完成。取消一律轉 CANCELLED（不記飲品損耗，損耗走原料報廢回報），已完成的也能取消退款。
+     * 由 pos.order.complete-on-checkout 控制（application.properties 設 true）；false＝舊流程，舊測試用。
+     */
+    @org.springframework.beans.factory.annotation.Value("${pos.order.complete-on-checkout:false}")
+    private boolean completeOnCheckout;
     public OrderService(PosRepository repo,RuleService rules,SaleStatusRepository sale,Clock clock,CurrentStore stores) {
         this.repo=repo; this.rules=rules; this.sale=sale; this.clock=clock; this.stores=stores;
     }
@@ -131,10 +138,10 @@ public class OrderService {
         try { orderId=repo.insert("order_id", """
             INSERT INTO pos_order(store_id,order_no,business_date,member_phone,source,payment,total,received_cash,change_cash,
                 status,distance,duration,address_note,note,created_by,created_at,request_hash,payment_status,paid_amount)
-            VALUES (?,?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,store.id(),orderNo,date,request.memberPhone(),request.source().name(),request.payment()==null?null:request.payment().name(),total,
             request.receivedCash(),request.payment()==Payment.CASH?request.receivedCash().subtract(total):null,
-            request.distance(),request.duration(),request.addressNote(),request.note(),staff.id(),now,hash,
+            initialStatus(request.unpaid()),request.distance(),request.duration(),request.addressNote(),request.note(),staff.id(),now,hash,
             request.unpaid()?"UNPAID":"PAID",request.unpaid()?Money.ZERO:total);
         } catch (org.springframework.dao.DuplicateKeyException sameRequest) {
             // 同一個 requestId 的重送剛好同時進來、另一筆已先寫入：回傳那一張，不建第二張
@@ -147,9 +154,9 @@ public class OrderService {
             Item item=line.item();
             long itemId=repo.insert("item_id", """
                 INSERT INTO order_item(order_id,product_id,product_name,size,temp_ice,sugar,qty,unit_price,status,note)
-                VALUES (?,?,?,?,?,?,?,?,'PENDING',?)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 """,orderId,item.productId(),line.product().get("name"),item.size().name(),item.tempIce().name(),
-                item.sugar().name(),item.qty(),line.price(),item.note());
+                item.sugar().name(),item.qty(),line.price(),initialStatus(request.unpaid()),item.note());
             // price_at_order 是一份的價格，qty 是份數（039），free_qty 是其中免費的份數（046）
             for(var topping:line.toppings()) repo.update("INSERT INTO order_item_topping(item_id,topping_id,topping_name,qty,free_qty,price_at_order) VALUES (?,?,?,?,?,?)",
                 itemId,topping.get("topping_id"),topping.get("name"),topping.get("qty"),topping.get("free_qty"),topping.get("price"));
@@ -209,6 +216,31 @@ public class OrderService {
         } else if(cash!=null) throw ApiException.bad("非現金付款不需要實收現金");
         repo.update("UPDATE pos_order SET payment_status='PAID',payment=?,paid_amount=?,received_cash=?,change_cash=?,updated_at=? WHERE order_id=?",
             request.payment().name(),amount,cash,cash==null?null:cash.subtract(amount),LocalDateTime.now(clock),id);
+        // 結帳就完成：收到錢這張就完成了
+        if (completeOnCheckout) markCompleted(id);
+        return repo.detail(id);
+    }
+    /** 新訂單的狀態：結帳就完成時，已收款的直接完成（PICKED_UP），未收款的 PENDING；舊流程一律 PENDING。 */
+    private String initialStatus(boolean unpaid) {
+        return completeOnCheckout && !unpaid ? "PICKED_UP" : "PENDING";
+    }
+
+    /** 把這張訂單還沒取消的品項都設成完成（PICKED_UP），再重算整單狀態。 */
+    private void markCompleted(long orderId) {
+        repo.update("UPDATE order_item SET status='PICKED_UP',updated_at=? WHERE order_id=? AND status IN ('PENDING','MAKING','DONE')",
+            LocalDateTime.now(clock),orderId);
+        refresh(orderId);
+    }
+
+    /**
+     * 「完成」：已收款、還沒完成的訂單（例如改成結帳就完成之前留下來的待製作、製作中訂單）直接完成。
+     * 未收款要先收款。已經完成或取消的重送直接回原單。
+     */
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public Map<String,Object> complete(long id,String username) {
+        var staff=actor(username); var order=lockOrder(id,staff);
+        if("UNPAID".equals(order.get("payment_status"))) throw ApiException.conflict("這張訂單還沒收款，請先收款");
+        markCompleted(id);
         return repo.detail(id);
     }
     // 日結後禁止改單；鎖定順序統一為「開班 → 訂單 → 明細／庫存」。
@@ -284,7 +316,8 @@ public class OrderService {
         if(items.isEmpty()) throw ApiException.missing("找不到訂單明細");
         var active=items.stream().filter(i->!Set.of("CANCELLED","WASTED").contains(i.get("status"))).toList();
         if(active.isEmpty()) return repo.detail(orderId); // 重試已取消項目時直接回原單，不再回補或退款。
-        if(active.stream().anyMatch(i->"PICKED_UP".equals(i.get("status"))))
+        // 結帳就完成時，完成的訂單也能取消退款；舊流程已取餐的不能
+        if(!completeOnCheckout && active.stream().anyMatch(i->"PICKED_UP".equals(i.get("status"))))
             throw ApiException.conflict("已取餐訂單的退款不在本版操作範圍");
         BigDecimal cancelledValue=active.stream().map(i->Money.from(i,"unit_price").multiply(BigDecimal.valueOf(integer(i,"qty")))).reduce(Money.ZERO,BigDecimal::add);
         // 退款上限同時受「本次取消售價」與「已收款扣掉已退款」限制；未付款自然只能退 0。
@@ -296,9 +329,10 @@ public class OrderService {
         // needsManager 是舊變數名；目前已取消 PIN 審核，approved_by 記錄實際操作員工。
         Long approved=needsManager?staff.id():null;
         for(var item:active) {
-            boolean pending="PENDING".equals(item.get("status"));
+            // 結帳就完成時一律直接取消，不記飲品損耗（損耗走原料報廢回報）；舊流程已開始製作的轉 WASTED
+            boolean pending=completeOnCheckout || "PENDING".equals(item.get("status"));
             repo.update("UPDATE order_item SET status=?,reason=?,approved_by=?,updated_at=? WHERE item_id=?",
-                pending?"CANCELLED":"WASTED",request.reason().trim(),pending?null:approved,LocalDateTime.now(clock),item.get("item_id"));
+                pending?"CANCELLED":"WASTED",request.reason().trim(),"PENDING".equals(item.get("status"))?null:approved,LocalDateTime.now(clock),item.get("item_id"));
         }
         repo.update("UPDATE pos_order SET refunded_amount=refunded_amount+?,change_cash=CASE WHEN payment='CASH' THEN change_cash+? ELSE NULL END WHERE order_id=?",refund,refund,orderId);
         // 將本次退款依明細順序分配，方便追查；只記錄已由店員人工完成的退款。

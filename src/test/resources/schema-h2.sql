@@ -72,6 +72,9 @@ CREATE TABLE inventory (
   inventory_id BIGINT PRIMARY KEY AUTO_INCREMENT,
   name VARCHAR(50) NOT NULL UNIQUE,
   base_unit VARCHAR(10) NOT NULL,
+  unit_note VARCHAR(50) NULL,
+  unit_size DECIMAL(12,3) NULL,
+  unit_size_unit VARCHAR(2) NULL,
   pack_unit VARCHAR(10) NULL,
   per_pack DECIMAL(12,2) NULL,
   book_qty DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -118,6 +121,9 @@ CREATE TABLE prep_item (
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
   show_in_sale BOOLEAN NOT NULL DEFAULT TRUE,
   category VARCHAR(20) NULL,
+  unit_note VARCHAR(50) NULL,
+  unit_size DECIMAL(12,3) NULL,
+  unit_size_unit VARCHAR(2) NULL,
   CONSTRAINT uq_prep_item_name UNIQUE (name)
 );
 -- 043：材料可以是原料（inventory_id）或另一個半成品（sub_prep_id），qty＝做一份半成品的用量；044：link＝停售連不連動
@@ -126,7 +132,7 @@ CREATE TABLE prep_item_ingredient (
   prep_id BIGINT NOT NULL,
   inventory_id BIGINT NULL,
   sub_prep_id BIGINT NULL,
-  qty DECIMAL(10,2) NOT NULL DEFAULT 1,
+  qty DECIMAL(11,3) NOT NULL DEFAULT 1,
   link BOOLEAN NOT NULL DEFAULT TRUE,
   CONSTRAINT fk_prep_ingredient_prep FOREIGN KEY (prep_id) REFERENCES prep_item(prep_id),
   CONSTRAINT fk_prep_ingredient_inventory FOREIGN KEY (inventory_id) REFERENCES inventory(inventory_id),
@@ -144,6 +150,7 @@ CREATE TABLE product_recipe (
   prep_id BIGINT NULL,
   sort_order INT NOT NULL DEFAULT 0,
   portions DECIMAL(8,2) NULL CHECK (portions > 0),
+  liquid BOOLEAN NOT NULL DEFAULT FALSE,
   CONSTRAINT fk_product_recipe_product FOREIGN KEY (product_id) REFERENCES product(product_id),
   CONSTRAINT fk_product_recipe_inventory FOREIGN KEY (inventory_id) REFERENCES inventory(inventory_id),
   CONSTRAINT fk_product_recipe_prep FOREIGN KEY (prep_id) REFERENCES prep_item(prep_id),
@@ -158,6 +165,8 @@ CREATE TABLE topping (
   price DECIMAL(10,2) NOT NULL,
   inventory_id BIGINT NULL,
   prep_id BIGINT NULL,
+  material_qty DECIMAL(11,3) NOT NULL DEFAULT 1,
+  liquid_deduct DECIMAL(11,3) NOT NULL DEFAULT 0,
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
   show_in_sale BOOLEAN NOT NULL DEFAULT TRUE,
   max_qty INT NOT NULL DEFAULT 2,
@@ -586,4 +595,11 @@ CREATE TABLE store_topping (
   PRIMARY KEY (store_id, topping_id),
   CONSTRAINT fk_store_topping_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT fk_store_topping_topping FOREIGN KEY (topping_id) REFERENCES topping(topping_id)
+);
+
+-- 060：冰量表
+CREATE TABLE liquid_setting (
+  setting_key VARCHAR(20) PRIMARY KEY,
+  amount DECIMAL(11,3) NOT NULL,
+  CONSTRAINT chk_liquid_setting_amount CHECK (amount >= 0)
 );

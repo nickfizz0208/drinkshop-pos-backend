@@ -93,7 +93,7 @@ public class SecurityConfig {
                         // 嚴格比對 POS，店長、總部用個人帳號也不行，要到 POS 機上操作。
                         .requestMatchers("/api/daily-shifts", "/api/daily-shifts/**",
                                 "/api/orders", "/api/orders/**",
-                                "/api/members", "/api/members/**", "/api/route", "/api/geo/reverse",
+                                "/api/members", "/api/members/**", "/api/route", "/api/route/address", "/api/geo/reverse",
                                 "/api/shift-staff/clock-in", "/api/shift-staff/clock-out", "/api/shift-staff/on-duty")
                         .hasRole("POS")
                         // 今日打卡狀態：所有登入帳號都能看（POS 機打卡要知道開班沒、誰在班；一般員工只看得到在班的人和自己）
@@ -133,6 +133,9 @@ public class SecurityConfig {
                         .hasRole("HQ")
                         // 總部分店管理（055）：只限 HQ
                         .requestMatchers("/api/hq-stores", "/api/hq-stores/**")
+                        .hasRole("HQ")
+                        // 總部原料、半成品主檔：只限 HQ
+                        .requestMatchers("/api/hq-materials", "/api/hq-materials/**")
                         .hasRole("HQ")
                         // 備料（050）：門市 POS 共用帳號與店員、店長等個人帳號都可以登記；總部不用
                         .requestMatchers("/api/prep-batches", "/api/prep-batches/**")

@@ -92,21 +92,21 @@ public class PrepBatchService {
         for (var r : rows) made.merge(r.prepId(), r.qty(), BigDecimal::add);
         for (var w : wastes) wasted.merge(w.prepId(), w.qty(), BigDecimal::add);
         for (var r : repo.rows("""
-            SELECT pr.prep_id, SUM(oi.qty * COALESCE(pr.portions, 1)) AS qty
+            SELECT pr.prep_id, SUM(oi.qty * {PR_PORTIONS}) AS qty
               FROM pos_order o
               JOIN order_item oi ON oi.order_id = o.order_id
               JOIN product_recipe pr ON pr.product_id = oi.product_id
              WHERE o.store_id = ? AND o.business_date = ? AND o.status <> 'CANCELLED' AND oi.status <> 'CANCELLED' AND pr.prep_id IS NOT NULL
              GROUP BY pr.prep_id
             UNION ALL
-            SELECT t.prep_id, SUM(oi.qty * oit.qty) AS qty
+            SELECT t.prep_id, SUM(oi.qty * oit.qty * t.material_qty) AS qty
               FROM pos_order o
               JOIN order_item oi ON oi.order_id = o.order_id
               JOIN order_item_topping oit ON oit.item_id = oi.item_id
               JOIN topping t ON t.topping_id = oit.topping_id
              WHERE o.store_id = ? AND o.business_date = ? AND o.status <> 'CANCELLED' AND oi.status <> 'CANCELLED' AND t.prep_id IS NOT NULL
              GROUP BY t.prep_id
-            """, store, date, store, date)) {
+            """.replace("{PR_PORTIONS}", com.example.drinkshop.repository.LiquidSql.PORTIONS), store, date, store, date)) {
             used.merge(PosRepository.number(r, "prep_id"), new BigDecimal(r.get("qty").toString()), BigDecimal::add);
         }
         var out = new ArrayList<Summary>();

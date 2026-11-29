@@ -79,6 +79,23 @@ class RecipeApiTest {
     }
 
     @Test
+    void onlyHqCanShowArchivedDrinks() throws Exception {
+        jdbc.update("UPDATE product SET on_sale=FALSE WHERE product_id=1");
+        // 平常不列封存的；總部要求 archived=true 才列，並標成 archived
+        mvc.perform(get("/api/recipes").with(login("r_hq",PASSWORD)))
+            .andExpect(jsonPath("$.length()").value(4));
+        mvc.perform(get("/api/recipes").param("archived","true").with(login("r_hq",PASSWORD)))
+            .andExpect(jsonPath("$.length()").value(5))
+            .andExpect(jsonPath("$[?(@.productId==1)].archived",contains(true)))
+            .andExpect(jsonPath("$[?(@.productId==4)].archived",contains(false)));
+        mvc.perform(get("/api/recipes").param("archived","true").with(login("r_staff",PASSWORD)))
+            .andExpect(jsonPath("$.length()").value(4));
+        // 封存的配方：總部打得開，其他人 404
+        mvc.perform(get("/api/recipes/1").with(login("r_hq",PASSWORD))).andExpect(status().isOk());
+        mvc.perform(get("/api/recipes/1").with(login("r_staff",PASSWORD))).andExpect(status().isNotFound());
+    }
+
+    @Test
     void searchFindsByName() throws Exception {
         mvc.perform(get("/api/recipes").param("q","珍珠").with(login("r_trainee",PASSWORD)))
             .andExpect(jsonPath("$[*].name",contains("珍珠奶茶")));

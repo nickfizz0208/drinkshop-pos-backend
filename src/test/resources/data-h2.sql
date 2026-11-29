@@ -17,6 +17,8 @@ INSERT INTO inventory (inventory_id,name,base_unit,pack_unit,per_pack,book_qty,s
  (6,'珍珠','份',NULL,NULL,100,20),
  (7,'茶凍','份',NULL,NULL,100,20),
  (8,'芒果冰沙料','份',NULL,NULL,8,10);
+-- 其他測試會用固定編號（9、20）另外加原料；自動編號從 100 開始，避免撞號
+ALTER TABLE inventory ALTER COLUMN inventory_id RESTART WITH 100;
 -- 029：原料分類（芒果冰沙料留空＝未分類）
 UPDATE inventory SET category=CASE WHEN inventory_id IN (1,2) THEN '包材' WHEN inventory_id IN (3,4) THEN '茶葉' WHEN inventory_id IN (5,6,7) THEN '底料' END WHERE inventory_id BETWEEN 1 AND 7;
 

@@ -21,9 +21,39 @@ public class ApiExceptionHandler {
     }
     @ExceptionHandler(ApiException.class)
     ResponseEntity<?> business(ApiException ex) { return error(ex.status.value(), ex.getMessage()); }
-    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-        org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
-    ResponseEntity<?> invalid(Exception ex) { return error(400, "請檢查必填欄位、選項值及數量格式"); }
+    private static final String INVALID = "請檢查必填欄位、選項值及數量格式";
+
+    /** 欄位驗證沒過：回傳那個欄位自己的提示（例如「用量最多小數 2 位」），讓使用者知道是哪裡沒填對。 */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<?> invalidField(MethodArgumentNotValidException ex) {
+        var field = ex.getBindingResult().getFieldError();
+        if (field != null && ours(field.getDefaultMessage())) return error(400, field.getDefaultMessage());
+        var global = ex.getBindingResult().getGlobalError();
+        return error(400, global != null && ours(global.getDefaultMessage()) ? global.getDefaultMessage() : INVALID);
+    }
+
+    /** 只轉出我們自己寫的中文提示；沒寫的會是英文預設（例如 must not be null），就改用通用提示。 */
+    private static boolean ours(String message) {
+        return message != null && message.codePoints().anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN);
+    }
+
+    /** JSON 讀不進來：多了後端不認得的欄位（通常是前後端版本不一致）、或數字格式不對，說出是哪個欄位。 */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<?> unreadable(HttpMessageNotReadableException ex) {
+        Throwable cause = ex.getCause();
+        if (cause instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException u) {
+            log.warn("Unknown JSON property: {}", u.getPropertyName());
+            return error(400, "後端不認得欄位「" + u.getPropertyName() + "」，請確認後端已更新並重新啟動");
+        }
+        if (cause instanceof com.fasterxml.jackson.databind.exc.MismatchedInputException m && !m.getPath().isEmpty()) {
+            String name = m.getPath().get(m.getPath().size() - 1).getFieldName();
+            if (name != null) return error(400, "欄位「" + name + "」的格式不對");
+        }
+        return error(400, INVALID);
+    }
+
+    @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+    ResponseEntity<?> invalid(Exception ex) { return error(400, INVALID); }
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     ResponseEntity<?> oversized(Exception ex) { return error(413, "照片不可超過 5 MB"); }
     @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
