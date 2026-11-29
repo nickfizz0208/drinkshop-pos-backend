@@ -181,10 +181,11 @@ class HqMenuApiTest {
         // 紅茶包：[2 ×（350 − 100）＋（300 − 100）× 2/3] ml ÷ 1000；奶料：（300 − 100）× 1/3 ml ÷ 500
         assertEquals(0, new java.math.BigDecimal("0.633").compareTo(((java.math.BigDecimal) rows.get(0).get("qty")).setScale(3, java.math.RoundingMode.HALF_UP)));
         assertEquals(0, new java.math.BigDecimal("0.133").compareTo(((java.math.BigDecimal) rows.get(1).get("qty")).setScale(3, java.math.RoundingMode.HALF_UP)));
-        // 沒填每單位大小：照配方份數（2、1），不換算
+        // 沒填每單位大小：紅茶 2 杯 × 1 份 + 奶茶 1 杯 × 2 份；奶料仍是 1 份。
         jdbc.update("UPDATE inventory SET unit_size=NULL, unit_size_unit=NULL WHERE inventory_id IN (3,5)");
         rows = jdbc.queryForList(sql);
-        assertEquals(0, new java.math.BigDecimal("3").compareTo((java.math.BigDecimal) rows.get(0).get("qty")));
+        assertEquals(0, new java.math.BigDecimal("4").compareTo((java.math.BigDecimal) rows.get(0).get("qty")));
+        assertEquals(0, new java.math.BigDecimal("1").compareTo((java.math.BigDecimal) rows.get(1).get("qty")));
     }
 
     @Test

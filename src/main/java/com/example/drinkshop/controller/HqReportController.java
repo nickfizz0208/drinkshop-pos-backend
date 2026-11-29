@@ -264,16 +264,23 @@ public class HqReportController {
                         """, storeParams.toArray());
         Map<Long, Map<String, Object>> storeInfo = new HashMap<>();
         for (Map<String, Object> s : stores()) storeInfo.put((Long) s.get("storeId"), s);
-        for (Map<String, Object> row : byStore) {
-            Map<String, Object> info = storeInfo.getOrDefault(toLong(row.get("storeId")), Map.of());
+        byStore = byStore.stream().<Map<String, Object>>map(source -> {
+            long id = toLong(source.get("storeId"));
+            Map<String, Object> info = storeInfo.getOrDefault(id, Map.of());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("storeId", id);
+            row.put("code", source.get("code"));
+            row.put("storeName", source.get("storeName"));
+            row.put("active", source.get("active"));
             row.put("city", info.get("city"));
             row.put("region", info.getOrDefault("region", "未設定"));
-            row.put("revenue", toDecimal(row.get("revenue")));
-            row.put("orderCount", toLong(row.get("orderCount")));
-            row.put("totalCups", toLong(row.get("totalCups")));
-            row.put("wastedCups", toLong(row.get("wastedCups")));
-            row.put("rawWastageCost", toDecimal(row.get("rawWastageCost")));
-        }
+            row.put("revenue", toDecimal(source.get("revenue")));
+            row.put("orderCount", toLong(source.get("orderCount")));
+            row.put("totalCups", toLong(source.get("totalCups")));
+            row.put("wastedCups", toLong(source.get("wastedCups")));
+            row.put("rawWastageCost", toDecimal(source.get("rawWastageCost")));
+            return row;
+        }).toList();
 
         Map<String, Object> result = new LinkedHashMap<>();result.put("mode",isRange?"range":isDay?"day":"month");result.put("from",start.toString());result.put("to",end.toString());result.put("date",targetDate.toString());result.put("year",targetYear);result.put("month",targetMonth);result.put("storeId",storeId);result.put("storeIds",scope);result.put("summary",summary);result.put("trend",trend);result.put("topProducts",topProducts);result.put("orders",orders);result.put("byStore",byStore);return result;
     }
