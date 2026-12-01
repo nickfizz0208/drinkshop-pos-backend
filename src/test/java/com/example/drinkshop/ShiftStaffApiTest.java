@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ShiftStaffApiTest {
     private static final String PASSWORD = "pass1234";
+    private static final String PIN = "2580";
 
     @Autowired MockMvc mvc;
     @Autowired DataSource dataSource;
@@ -52,6 +53,8 @@ class ShiftStaffApiTest {
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'s_left',?,'離職員工','STAFF',FALSE)", passwords.encode(PASSWORD));
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,13,'s_other',?,'其他員工','STAFF',TRUE)", passwords.encode(PASSWORD));
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,14,'s_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
+        // 打卡密碼（064）：測試員工都先設好
+        jdbc.update("UPDATE staff_account SET clock_pin_hash=? WHERE staff_id IN (10,11,12,13)", passwords.encode(PIN));
     }
 
     private void openToday() {
@@ -60,9 +63,13 @@ class ShiftStaffApiTest {
     }
 
     private org.springframework.test.web.servlet.ResultActions clock(String action, long staffId) throws Exception {
-        // 上下班打卡只限 POS 共用帳號
+        return clock(action, staffId, PIN);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions clock(String action, long staffId, String pin) throws Exception {
+        // 上下班打卡只限 POS 共用帳號，要輸入本人的打卡密碼
         return mvc.perform(post("/api/shift-staff/" + action).with(login("s_pos", PASSWORD))
-                .contentType(MediaType.APPLICATION_JSON).content("{\"staffId\":" + staffId + "}"));
+                .contentType(MediaType.APPLICATION_JSON).content("{\"staffId\":" + staffId + ",\"pin\":\"" + pin + "\"}"));
     }
 
     @Test
@@ -138,7 +145,7 @@ class ShiftStaffApiTest {
         openToday();
         for (String user : java.util.List.of("s_staff", "s_manager")) {
             mvc.perform(post("/api/shift-staff/clock-in").with(login(user, PASSWORD))
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"staffId\":10}"))
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"staffId\":10,\"pin\":\"2580\"}"))
                     .andExpect(status().isForbidden());
             mvc.perform(get("/api/shift-staff/on-duty").with(login(user, PASSWORD)))
                     .andExpect(status().isForbidden());
@@ -167,7 +174,7 @@ class ShiftStaffApiTest {
         long id = mapper.readTree(body).get("shiftStaffId").asLong();
         var clockIn = mapper.readTree(body).get("clockInAt").asText();
         String update = "{\"clockInAt\":\"" + clockIn + "\",\"clockOutAt\":\"" +
-                LocalDateTime.parse(clockIn).plusHours(4) + "\"}";
+                LocalDateTime.parse(clockIn).plusHours(4) + "\",\"reason\":\"忘記打下班\"}";
 
         mvc.perform(put("/api/shift-staff/" + id).with(login("s_staff", PASSWORD))
                         .contentType(MediaType.APPLICATION_JSON).content(update))
@@ -180,16 +187,98 @@ class ShiftStaffApiTest {
 
         // 下班早於上班
         String bad = "{\"clockInAt\":\"" + clockIn + "\",\"clockOutAt\":\"" +
-                LocalDateTime.parse(clockIn).minusHours(1) + "\"}";
+                LocalDateTime.parse(clockIn).minusHours(1) + "\",\"reason\":\"x\"}";
         mvc.perform(put("/api/shift-staff/" + id).with(login("s_manager", PASSWORD))
                         .contentType(MediaType.APPLICATION_JSON).content(bad))
                 .andExpect(status().isBadRequest());
 
-        mvc.perform(delete("/api/shift-staff/" + id).with(login("s_staff", PASSWORD)))
+        mvc.perform(delete("/api/shift-staff/" + id).with(login("s_staff", PASSWORD)).param("reason", "打錯"))
                 .andExpect(status().isForbidden());
+        // 刪除也要填原因
         mvc.perform(delete("/api/shift-staff/" + id).with(login("s_manager", PASSWORD)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(delete("/api/shift-staff/" + id).with(login("s_manager", PASSWORD)).param("reason", "打錯"))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/shift-staff").with(login("s_staff", PASSWORD)))
                 .andExpect(jsonPath("$", hasSize(0)));
+        // 修改紀錄：新的在前；員工看不到
+        mvc.perform(get("/api/shift-staff/audit").with(login("s_manager", PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].action").value("DELETE"))
+                .andExpect(jsonPath("$[0].reason").value("打錯"))
+                .andExpect(jsonPath("$[1].action").value("UPDATE"))
+                .andExpect(jsonPath("$[1].reason").value("忘記打下班"))
+                .andExpect(jsonPath("$[1].oldClockOutAt").doesNotExist())
+                .andExpect(jsonPath("$[1].changedByName").value("測試店長"));
+        mvc.perform(get("/api/shift-staff/audit").with(login("s_staff", PASSWORD))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void updateNeedsReason() throws Exception {
+        openToday();
+        var body = clock("clock-in", 10).andReturn().getResponse().getContentAsString();
+        long id = mapper.readTree(body).get("shiftStaffId").asLong();
+        var clockIn = mapper.readTree(body).get("clockInAt").asText();
+        mvc.perform(put("/api/shift-staff/" + id).with(login("s_manager", PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"clockInAt\":\"" + clockIn + "\",\"clockOutAt\":null}"))
+                .andExpect(status().isBadRequest());
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM shift_staff_audit_log", Integer.class));
+    }
+
+    // 打卡密碼（064）：輸錯不能打卡，錯 5 次鎖住；沒設定的人不能打卡
+    @Test
+    void clockNeedsOwnPin() throws Exception {
+        openToday();
+        clock("clock-in", 10, "1111").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("打卡密碼錯誤，還可以再試 4 次"));
+        mvc.perform(post("/api/shift-staff/clock-in").with(login("s_pos", PASSWORD))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"staffId\":10}")).andExpect(status().isBadRequest());
+        // 錯的次數不會因為打卡失敗而回滾
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject("SELECT clock_pin_failed FROM staff_account WHERE staff_id=10", Integer.class));
+        clock("clock-in", 10).andExpect(status().isCreated());
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT clock_pin_failed FROM staff_account WHERE staff_id=10", Integer.class));
+        for (int i = 0; i < 4; i++) clock("clock-out", 10, "1111").andExpect(status().isBadRequest());
+        clock("clock-out", 10, "1111").andExpect(status().isTooManyRequests());
+        // 鎖住時密碼對了也不行
+        clock("clock-out", 10).andExpect(status().isTooManyRequests());
+        // 沒設定打卡密碼
+        jdbc.update("UPDATE staff_account SET clock_pin_hash=NULL WHERE staff_id=13");
+        clock("clock-in", 13).andExpect(status().isConflict());
+    }
+
+    @Test
+    void staffSetsOwnPinAndManagerCanOnlyReset() throws Exception {
+        openToday();
+        jdbc.update("UPDATE staff_account SET clock_pin_hash=NULL WHERE staff_id=13");
+        mvc.perform(get("/api/shift-staff/pin").with(login("s_other", PASSWORD))).andExpect(jsonPath("$.set").value(false));
+        // 登入密碼不對、太好猜、不是數字都不行
+        for (String bad : java.util.List.of("{\"password\":\"wrong\",\"pin\":\"3691\"}", "{\"password\":\"pass1234\",\"pin\":\"1234\"}",
+                "{\"password\":\"pass1234\",\"pin\":\"0000\"}", "{\"password\":\"pass1234\",\"pin\":\"12a4\"}")) {
+            mvc.perform(put("/api/shift-staff/pin").with(login("s_other", PASSWORD)).contentType(MediaType.APPLICATION_JSON).content(bad))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(put("/api/shift-staff/pin").with(login("s_other", PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"pass1234\",\"pin\":\"3691\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/shift-staff/pin").with(login("s_other", PASSWORD))).andExpect(jsonPath("$.set").value(true));
+        clock("clock-in", 13, "3691").andExpect(status().isCreated());
+        // POS 共用帳號不能設定
+        mvc.perform(put("/api/shift-staff/pin").with(login("s_pos", PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"pass1234\",\"pin\":\"3691\"}")).andExpect(status().isForbidden());
+        // 員工不能重設別人的；店長重設要填原因，會留紀錄
+        mvc.perform(post("/api/shift-staff/pin/13/reset").with(login("s_staff", PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"忘記\"}")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/shift-staff/pin/13/reset").with(login("s_manager", PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"\"}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/shift-staff/pin/13/reset").with(login("s_manager", PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"員工忘記密碼\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/shift-staff/pin").with(login("s_other", PASSWORD))).andExpect(jsonPath("$.set").value(false));
+        mvc.perform(get("/api/shift-staff/audit").with(login("s_manager", PASSWORD)))
+                .andExpect(jsonPath("$[0].action").value("PIN_RESET"))
+                .andExpect(jsonPath("$[0].staffName").value("其他員工"));
+        // 員工清單標出有沒有設定
+        mvc.perform(get("/api/staff").with(login("s_pos", PASSWORD)))
+                .andExpect(jsonPath("$[?(@.staffId==13)].clockPinSet").value(false))
+                .andExpect(jsonPath("$[?(@.staffId==10)].clockPinSet").value(true));
     }
 }

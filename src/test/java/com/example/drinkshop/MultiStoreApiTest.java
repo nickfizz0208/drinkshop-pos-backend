@@ -160,13 +160,14 @@ class MultiStoreApiTest {
     @Test
     void stopSaleAndSoldOutArePerStore() throws Exception {
         openTestStore();
-        send("ts_pos",put("/api/sale-status"),"{\"products\":[{\"id\":1,\"onSale\":false}],\"inventories\":[{\"id\":6,\"onSale\":false}],"
-            +"\"soldOutProducts\":[{\"id\":2,\"soldOut\":true}]}").andExpect(status().isOk());
-        // 測試店：飲品 1 停售、飲品 2 售完、原料 6（珍珠）停售 → 珍珠奶茶與加料珍珠不能賣
+        send("ts_pos",put("/api/sale-status"),"{\"products\":[{\"id\":1,\"onSale\":false},{\"id\":2,\"onSale\":false,\"todayOnly\":true}],"
+            +"\"inventories\":[{\"id\":6,\"onSale\":false}]}").andExpect(status().isOk());
+        // 測試店：飲品 1 永久售完、飲品 2 今日售完、原料 6（珍珠）售完 → 珍珠奶茶與加料珍珠不能賣
         as("ts_pos",get("/api/menu"))
             .andExpect(jsonPath("$.products[*].product_id",not(hasItems(1,2,4))))
+            .andExpect(jsonPath("$.unavailableProducts[?(@.product_id==1)].availability").value("SOLD_OUT"))
             .andExpect(jsonPath("$.unavailableProducts[?(@.product_id==2)].availability").value("SOLD_OUT"))
-            .andExpect(jsonPath("$.unavailableProducts[?(@.product_id==1)].availability").value("STOPPED"))
+            .andExpect(jsonPath("$.unavailableProducts[?(@.product_id==4)].availability").value("STOPPED"))
             .andExpect(jsonPath("$.toppings[*].topping_id",not(hasItem(1))));
         send("ts_pos",post("/api/orders"),order(1)).andExpect(status().isConflict());
         send("ts_pos",post("/api/orders"),order(2)).andExpect(status().isConflict());
@@ -177,12 +178,20 @@ class MultiStoreApiTest {
         send("qz_pos",post("/api/orders"),order(1)).andExpect(status().isOk());
         as("qz_pos",get("/api/sale-status"))
             .andExpect(jsonPath("$.products[?(@.productId==1)].onSale").value(true))
-            .andExpect(jsonPath("$.products[?(@.productId==2)].soldOut").value(false));
+            .andExpect(jsonPath("$.products[?(@.productId==2)].onSale").value(true));
         as("ts_manager",get("/api/sale-status"))
             .andExpect(jsonPath("$.products[?(@.productId==1)].onSale").value(false))
+            .andExpect(jsonPath("$.products[?(@.productId==1)].soldOutUntil").value((Object) null))
+            .andExpect(jsonPath("$.products[?(@.productId==2)].soldOutUntil").value("2026-10-28"))
             .andExpect(jsonPath("$.inventories[?(@.inventoryId==6)].onSale").value(false));
         // 主檔（總部上架）沒有被改
         assertTrue(jdbc.queryForObject("SELECT on_sale FROM product WHERE product_id=1",Boolean.class));
+        // 今日售完過了那一天自動恢復：把飲品 2 改成昨天到期，菜單又出現；永久售完的飲品 1 還是不能賣
+        jdbc.update("UPDATE store_product SET sold_out_until='2026-10-27' WHERE store_id=2 AND product_id=2");
+        as("ts_pos",get("/api/menu"))
+            .andExpect(jsonPath("$.products[*].product_id",hasItem(2)))
+            .andExpect(jsonPath("$.products[*].product_id",not(hasItem(1))));
+        as("ts_pos",get("/api/sale-status")).andExpect(jsonPath("$.products[?(@.productId==2)].onSale").value(true));
     }
 
     @Test
@@ -207,10 +216,11 @@ class MultiStoreApiTest {
     void staffAndClockInStayInTheirOwnStore() throws Exception {
         as("ts_pos",get("/api/staff")).andExpect(jsonPath("$[*].staffId",containsInAnyOrder(51,52)));
         openTestStore();
+        jdbc.update("UPDATE staff_account SET clock_pin_hash=? WHERE staff_id IN (42,52)",passwords.encode("2580"));
         // 測試店的 POS 不能幫前鎮店員工打卡
-        send("ts_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":42}").andExpect(status().isBadRequest());
-        send("ts_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":52}").andExpect(status().isCreated());
-        send("qz_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":42}").andExpect(status().isCreated());
+        send("ts_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":42,\"pin\":\"2580\"}").andExpect(status().isBadRequest());
+        send("ts_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":52,\"pin\":\"2580\"}").andExpect(status().isCreated());
+        send("qz_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":42,\"pin\":\"2580\"}").andExpect(status().isCreated());
         as("ts_pos",get("/api/shift-staff/on-duty")).andExpect(jsonPath("$[*].staffId",contains(52)));
         as("qz_pos",get("/api/shift-staff/on-duty")).andExpect(jsonPath("$[*].staffId",contains(42)));
         // 店長只看得到、改得到自己店的打卡紀錄
