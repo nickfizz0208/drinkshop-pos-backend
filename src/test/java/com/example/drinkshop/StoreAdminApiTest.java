@@ -83,6 +83,17 @@ class StoreAdminApiTest {
         mvc.perform(put("/api/hq-stores/"+id).with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"鳳山中山店\",\"city\":\"高雄市\",\"address\":\"高雄市鳳山區光復路一段1號\",\"phone\":\"07-7654321\",\"lat\":22.627,\"lng\":120.359}"))
             .andExpect(jsonPath("$.logs.length()").value(2));
+        // 沒給座標、地址沒改：沿用原本（地圖上微調過）的座標，不會被清掉
+        mvc.perform(put("/api/hq-stores/"+id).with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"鳳山中山店\",\"city\":\"高雄市\",\"address\":\"高雄市鳳山區光復路一段1號\",\"phone\":\"07-1112222\"}"))
+            .andExpect(jsonPath("$.store.lat").value(22.627))
+            .andExpect(jsonPath("$.store.lng").value(120.359));
+        // 地址改了又沒給座標：後端自動找；找不到（測試沒有地圖 key）就留空，不擋儲存
+        mvc.perform(put("/api/hq-stores/"+id).with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"鳳山中山店\",\"city\":\"高雄市\",\"address\":\"鳳山區中山路2號\",\"phone\":\"07-1112222\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.store.address").value("鳳山區中山路2號"))
+            .andExpect(jsonPath("$.store.lat").value((Object) null));
 
         mvc.perform(get("/api/hq-stores").with(login("s_hq",PASSWORD)))
             .andExpect(status().isOk())
@@ -135,5 +146,55 @@ class StoreAdminApiTest {
         mvc.perform(get("/api/hq-stores").with(login("s_mgr",PASSWORD))).andExpect(status().isForbidden());
         mvc.perform(post("/api/hq-stores").with(login("s_mgr",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
                 .content(createBody("FS","鳳山店","高雄市"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void hqCreatesManagerAccountForStore() throws Exception {
+        // 密碼要有英文和數字、不能包含帳號；帳號不分大小寫不能重複
+        for (String bad : java.util.List.of(
+                "{\"username\":\"qz_boss\",\"name\":\"新店長\",\"password\":\"abcdefgh\"}",
+                "{\"username\":\"qz_boss\",\"name\":\"新店長\",\"password\":\"qz_boss123\"}",
+                "{\"username\":\"q\",\"name\":\"新店長\",\"password\":\"Tea2026ok\"}")) {
+            mvc.perform(post("/api/hq-stores/1/managers").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON).content(bad))
+                .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post("/api/hq-stores/1/managers").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"S_MGR\",\"name\":\"撞名\",\"password\":\"Tea2026ok\"}")).andExpect(status().isConflict());
+        mvc.perform(post("/api/hq-stores/1/managers").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"qz_boss\",\"name\":\"新店長\",\"password\":\"Tea2026ok\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.managers[*].username",hasItem("qz_boss")))
+            .andExpect(jsonPath("$.logs[0].detail").value("新增店長帳號：qz_boss（新店長）"));
+        // 新帳號可以登入，是這間店的店長
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"qz_boss\",\"password\":\"Tea2026ok\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.staff.level").value("MANAGER"))
+            .andExpect(jsonPath("$.staff.storeId").value(1));
+        // 停用店長帳號：要寫原因，停用後不能登入、已登入的 token 也失效；可以重新啟用
+        long boss=jdbc.queryForObject("SELECT staff_id FROM staff_account WHERE username='qz_boss'",Long.class);
+        mvc.perform(put("/api/hq-stores/1/managers/"+boss+"/active").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"active\":false}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/hq-stores/2/managers/"+boss+"/active").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"active\":false,\"reason\":\"離職\"}")).andExpect(status().isNotFound());
+        mvc.perform(put("/api/hq-stores/1/managers/"+boss+"/active").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"active\":false,\"reason\":\"離職\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.managers[?(@.username=='qz_boss')].active").value(false))
+            .andExpect(jsonPath("$.logs[0].detail").value("停用店長帳號：qz_boss（新店長）；原因：離職"));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"qz_boss\",\"password\":\"Tea2026ok\"}"))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(put("/api/hq-stores/1/managers/"+boss+"/active").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"active\":true}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.logs[0].detail").value("重新啟用店長帳號：qz_boss（新店長）"));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"qz_boss\",\"password\":\"Tea2026ok\"}"))
+            .andExpect(status().isOk());
+        // 店長不能用這支 API；停用的分店不能新增
+        mvc.perform(post("/api/hq-stores/1/managers").with(login("s_mgr",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"qz_boss2\",\"name\":\"x\",\"password\":\"Tea2026ok\"}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/hq-stores/1/active").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"active\":false,\"reason\":\"整修\"}")).andExpect(status().isOk());
+        mvc.perform(post("/api/hq-stores/1/managers").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"qz_boss3\",\"name\":\"x\",\"password\":\"Tea2026ok\"}")).andExpect(status().isConflict());
     }
 }

@@ -32,10 +32,100 @@ public class StoreAdminService {
 
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final HereService here;
+    private final org.springframework.security.crypto.password.PasswordEncoder passwords;
 
-    public StoreAdminService(JdbcTemplate jdbc, Clock clock) {
+    public StoreAdminService(JdbcTemplate jdbc, Clock clock, HereService here,
+                             org.springframework.security.crypto.password.PasswordEncoder passwords) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.here = here;
+        this.passwords = passwords;
+    }
+
+    /**
+     * 總部替分店新增店長帳號（等級 MANAGER、屬於這間店）。帳號不分大小寫不能重複；停用的分店不能新增。
+     * 密碼用 BCrypt 存；會在分店修改紀錄記下「新增店長帳號」（不記密碼）。
+     */
+    @Transactional
+    public StoreDetail createManager(long storeId, CreateManagerRequest req, Staff actor) {
+        StoreRow store = one(storeId);
+        if (!store.active()) throw ApiException.conflict("這間分店已停用，請先重新啟用再新增帳號");
+        String username = req.username().trim();
+        String name = req.name().trim();
+        String password = req.password();
+        if (!password.matches(".*[A-Za-z].*") || !password.matches(".*[0-9].*"))
+            throw ApiException.bad("密碼要同時有英文和數字");
+        if (password.toLowerCase(Locale.ROOT).contains(username.toLowerCase(Locale.ROOT)))
+            throw ApiException.bad("密碼不能包含帳號");
+        if (count("SELECT COUNT(*) FROM staff_account WHERE LOWER(username) = ?", username.toLowerCase(Locale.ROOT)) > 0)
+            throw ApiException.conflict("帳號「" + username + "」已經有人使用");
+        try {
+            jdbc.update("INSERT INTO staff_account (store_id, username, password_hash, name, level, active) VALUES (?, ?, ?, ?, 'MANAGER', TRUE)",
+                    storeId, username, passwords.encode(password), name);
+        } catch (DuplicateKeyException e) {
+            throw ApiException.conflict("帳號「" + username + "」已經有人使用");
+        }
+        log(storeId, "UPDATE", "新增店長帳號：" + username + "（" + name + "）", actor);
+        return detail(storeId);
+    }
+
+    /**
+     * 停用或重新啟用這間店的店長帳號。停用要寫原因；停用後馬上不能登入，已經登入的也會立刻失效（每次請求都檢查）。
+     * 已經是那個狀態就不動、不記錄。停用的分店不能重新啟用帳號。
+     */
+    @Transactional
+    public StoreDetail setManagerActive(long storeId, long staffId, ManagerActiveRequest req, Staff actor) {
+        StoreRow store = one(storeId);
+        var rows = jdbc.queryForList("SELECT username, name, active FROM staff_account WHERE staff_id = ? AND store_id = ? AND level = 'MANAGER'",
+                staffId, storeId);
+        if (rows.isEmpty()) throw ApiException.missing("這間分店沒有這個店長帳號");
+        var row = rows.get(0);
+        boolean active = req.active();
+        boolean now = Boolean.TRUE.equals(row.get("active")) || (row.get("active") instanceof Number n && n.intValue() == 1);
+        if (now == active) return detail(storeId);
+        String reason = blank(req.reason());
+        if (!active && reason == null) throw ApiException.bad("停用帳號請寫原因");
+        if (active && !store.active()) throw ApiException.conflict("這間分店已停用，請先重新啟用分店");
+        jdbc.update("UPDATE staff_account SET active = ? WHERE staff_id = ?", active, staffId);
+        String who = row.get("username") + "（" + row.get("name") + "）";
+        log(storeId, "UPDATE", (active ? "重新啟用店長帳號：" + who : "停用店長帳號：" + who + "；原因：" + reason), actor);
+        return detail(storeId);
+    }
+
+    private List<ManagerRow> managers(long storeId) {
+        return jdbc.query("""
+                SELECT staff_id, username, name, active, created_at FROM staff_account
+                WHERE store_id = ? AND level = 'MANAGER' ORDER BY active DESC, staff_id
+                """, (r, n) -> new ManagerRow(r.getLong("staff_id"), r.getString("username"), r.getString("name"),
+                r.getBoolean("active"), time(r.getTimestamp("created_at"))), storeId);
+    }
+
+    /**
+     * 外送起點座標：
+     * - 有給 lat／lng（總部在地圖上微調過）→ 照給的存。
+     * - 沒給、沒有地址 → 空的（外送用系統預設起點）。
+     * - 沒給、地址和縣市都沒改、原本有座標 → 沿用原本的（不會蓋掉之前微調過的位置）。
+     * - 其他（新地址）→ 後端用 HERE 依「縣市＋地址」自動找座標；找不到或地圖服務不能用就留空，不擋儲存。
+     */
+    private BigDecimal[] coordsFor(String city, String address, BigDecimal lat, BigDecimal lng, StoreRow old) {
+        if (lat != null && lng != null) return new BigDecimal[] { lat, lng };
+        if (address == null) return new BigDecimal[] { null, null };
+        if (old != null && address.equals(old.address()) && city.equals(old.city()) && old.lat() != null && old.lng() != null)
+            return new BigDecimal[] { old.lat(), old.lng() };
+        try {
+            var geo = here.geocode(geocodeQuery(city, address));
+            return new BigDecimal[] { geo.lat(), geo.lng() };
+        } catch (RuntimeException notFound) {
+            return new BigDecimal[] { null, null };
+        }
+    }
+
+    /** 地址裡沒有縣市就補在前面，HERE 比較找得準（台、臺都算同一個）。 */
+    public static String geocodeQuery(String city, String address) {
+        if (city == null || city.isBlank()) return address;
+        String norm = address.replace('台', '臺');
+        return norm.contains(city.replace('台', '臺')) ? address : city + address;
     }
 
     /** 全部分店，依區域、縣市、store_id 排序（和報表的分店選單一樣）。 */
@@ -51,7 +141,7 @@ public class StoreAdminService {
 
     @Transactional(readOnly = true)
     public StoreDetail detail(long storeId) {
-        return new StoreDetail(one(storeId), logs(storeId));
+        return new StoreDetail(one(storeId), logs(storeId), managers(storeId));
     }
 
     public List<CityOption> cities() {
@@ -64,11 +154,12 @@ public class StoreAdminService {
         String name = req.name().trim();
         String city = city(req.city());
         requireBothOrNone(req.lat(), req.lng());
+        var xy = coordsFor(city, blank(req.address()), req.lat(), req.lng(), null);
         if (count("SELECT COUNT(*) FROM store WHERE code = ?", code) > 0) throw ApiException.conflict("代碼 " + code + " 已經有分店使用");
         if (count("SELECT COUNT(*) FROM store WHERE name = ?", name) > 0) throw ApiException.conflict("已經有分店叫「" + name + "」");
         try {
             jdbc.update("INSERT INTO store (code, name, city, address, phone, lat, lng, active) VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)",
-                    code, name, city, blank(req.address()), blank(req.phone()), req.lat(), req.lng());
+                    code, name, city, blank(req.address()), blank(req.phone()), xy[0], xy[1]);
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("代碼或名稱已經有分店使用");
         }
@@ -85,6 +176,7 @@ public class StoreAdminService {
         String address = blank(req.address());
         String phone = blank(req.phone());
         requireBothOrNone(req.lat(), req.lng());
+        var xy = coordsFor(city, address, req.lat(), req.lng(), old);
         if (!name.equals(old.name()) && count("SELECT COUNT(*) FROM store WHERE name = ? AND store_id <> ?", name, storeId) > 0)
             throw ApiException.conflict("已經有分店叫「" + name + "」");
 
@@ -93,12 +185,12 @@ public class StoreAdminService {
         diff(changes, "縣市", old.city(), city);
         diff(changes, "地址", old.address(), address);
         diff(changes, "電話", old.phone(), phone);
-        diff(changes, "座標", coords(old.lat(), old.lng()), coords(req.lat(), req.lng()));
+        diff(changes, "座標", coords(old.lat(), old.lng()), coords(xy[0], xy[1]));
         if (changes.isEmpty()) return detail(storeId);
 
         try {
             jdbc.update("UPDATE store SET name = ?, city = ?, address = ?, phone = ?, lat = ?, lng = ?, updated_at = ? WHERE store_id = ?",
-                    name, city, address, phone, req.lat(), req.lng(), Timestamp.valueOf(LocalDateTime.now(clock)), storeId);
+                    name, city, address, phone, xy[0], xy[1], Timestamp.valueOf(LocalDateTime.now(clock)), storeId);
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("已經有分店叫「" + name + "」");
         }

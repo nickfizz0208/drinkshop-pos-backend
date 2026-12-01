@@ -21,7 +21,9 @@ import java.util.List;
  * PUT    /api/hq-stores/{id}           修改分店（代碼不能改）
  * PUT    /api/hq-stores/{id}/active    停用（要寫原因）或重新啟用
  * GET    /api/hq-stores/cities         縣市選單（附區域）
- * GET    /api/hq-stores/geocode?address=  地址 → 座標（HERE），只回傳給總部確認，不會自動存檔
+ * GET    /api/hq-stores/geocode?address=&city=  地址 → 座標（HERE），給總部在地圖上確認、微調，不會自動存檔
+ * GET    /api/hq-stores/reverse?lat=&lng=    座標 → 地址（地圖微調時顯示）
+ * 新增、修改沒給座標時，後端會依地址自動找座標（地址沒改就沿用原本的）
  */
 @RestController
 @RequestMapping("/api/hq-stores")
@@ -43,10 +45,22 @@ public class StoreAdminController {
     public List<CityOption> cities() { return stores.cities(); }
 
     @GetMapping("/geocode")
-    public GeocodeResult geocode(@RequestParam("address") String address) {
+    public GeocodeResult geocode(@RequestParam("address") String address,
+                                 @RequestParam(name = "city", required = false) String city) {
         if (address == null || address.isBlank()) throw ApiException.bad("請先填地址");
-        var geo = here.geocode(address.trim());
+        var geo = here.geocode(com.example.drinkshop.service.StoreAdminService.geocodeQuery(city, address.trim()));
         return new GeocodeResult(geo.lat(), geo.lng(), geo.label(), geo.needsReview());
+    }
+
+    /** GET /api/hq-stores/reverse?lat=&lng=：座標 → 地址，地圖上微調分店位置時顯示用（查不到回 null）。 */
+    @GetMapping("/reverse")
+    public java.util.Map<String, String> reverse(@RequestParam("lat") java.math.BigDecimal lat, @RequestParam("lng") java.math.BigDecimal lng) {
+        if (lat.abs().compareTo(java.math.BigDecimal.valueOf(90)) > 0 || lng.abs().compareTo(java.math.BigDecimal.valueOf(180)) > 0)
+            throw ApiException.bad("座標不正確");
+        var label = here.reverse(lat, lng);
+        var body = new java.util.HashMap<String, String>();
+        body.put("label", label);
+        return body;
     }
 
     @GetMapping("/{id}")
@@ -61,6 +75,20 @@ public class StoreAdminController {
     @PutMapping("/{id}")
     public StoreDetail update(@PathVariable("id") long id, @Valid @RequestBody UpdateRequest request, Principal principal) {
         return stores.update(id, request, actor(principal));
+    }
+
+    /** POST /api/hq-stores/{id}/managers { username, name, password }：替這間店新增店長帳號 */
+    @PostMapping("/{id}/managers")
+    @ResponseStatus(HttpStatus.CREATED)
+    public StoreDetail createManager(@PathVariable("id") long id, @Valid @RequestBody CreateManagerRequest request, Principal principal) {
+        return stores.createManager(id, request, actor(principal));
+    }
+
+    /** PUT /api/hq-stores/{id}/managers/{staffId}/active { active, reason }：停用（要寫原因）或重新啟用店長帳號 */
+    @PutMapping("/{id}/managers/{staffId}/active")
+    public StoreDetail setManagerActive(@PathVariable("id") long id, @PathVariable("staffId") long staffId,
+                                        @Valid @RequestBody ManagerActiveRequest request, Principal principal) {
+        return stores.setManagerActive(id, staffId, request, actor(principal));
     }
 
     @PutMapping("/{id}/active")

@@ -17,7 +17,23 @@ public final class StoreAdminDtos {
     /** 修改紀錄。action：CREATE、UPDATE、DEACTIVATE、ACTIVATE。 */
     public record AuditLog(long logId, String action, String detail, String staffName, String createdAt) { }
 
-    public record StoreDetail(StoreRow store, List<AuditLog> logs) { }
+    /** managers：這間店的店長帳號（含停用的），總部在編輯頁看、新增。 */
+    public record StoreDetail(StoreRow store, List<AuditLog> logs, List<ManagerRow> managers) { }
+
+    /** 停用或重新啟用店長帳號；停用一定要寫原因。 */
+    public record ManagerActiveRequest(@NotNull Boolean active, @Size(max = 200, message = "原因最多 200 字") String reason) { }
+
+    /** 店長帳號（不含密碼）。 */
+    public record ManagerRow(long staffId, String username, String name, boolean active, String createdAt) { }
+
+    /**
+     * 總部替分店新增店長帳號。username：3～30 碼英文、數字、底線、點、減號（不分大小寫不能重複）；
+     * password：初始密碼 8～64 字，要有英文和數字，請店長登入後自行保管。
+     */
+    public record CreateManagerRequest(
+            @NotBlank(message = "請填帳號") @Pattern(regexp = "[A-Za-z0-9_.-]{3,30}", message = "帳號是 3～30 碼英文、數字或 _ . -") String username,
+            @NotBlank(message = "請填姓名") @Size(max = 50, message = "姓名最多 50 字") String name,
+            @NotBlank(message = "請填初始密碼") @Size(min = 8, max = 64, message = "密碼要 8～64 字") String password) { }
 
     /** 新增分店。代碼 2～10 碼大寫英文或數字，建立後不能修改。座標要一起給或一起留空。 */
     public record CreateRequest(
