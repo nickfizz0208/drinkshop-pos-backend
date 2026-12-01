@@ -18,7 +18,7 @@ import java.util.*;
 /**
  * 總部專屬營運報表 API（只限 HQ 帳號，由 SecurityConfig 控制）：
  * 支援「日營收（mode=day）」與「月營收（mode=month）」切換，
- * 統計總營收、訂單數、銷售杯數、報廢損耗、營收走勢圖、熱銷飲品排行與訂單明細；/details 另有飲品、冷熱、甜度細項。
+ * 統計總營收、訂單數、銷售杯數、報廢損耗、營收走勢圖、熱銷飲品排行與各分店比較；/details 另有飲品、冷熱、甜度細項。
  * 分店（052）：storeId／storeIds 都不給＝全部分店合計；storeId 只算那間店，storeIds（逗號分隔）算這幾間店的合計（區域、縣市篩選）。
  * /stores 列出分店（附縣市、區域）給篩選用。
  */
@@ -202,30 +202,7 @@ public class HqReportController {
                         LIMIT 15
                         """, params);
 
-        // 4. 訂單紀錄明細（最新 100 筆）
-        List<Map<String, Object>> orders = jdbc.queryForList(
-                        """
-                                        SELECT o.order_id AS orderId,
-                                               st.name AS storeName,
-                                               DATE_FORMAT(o.business_date, '%Y-%m-%d') AS businessDate,
-                                               DATE_FORMAT(o.created_at, '%Y-%m-%d %H:%i') AS createdAt,
-                                               o.status AS status,
-                                               COALESCE(CAST(o.payment AS CHAR), '未收款') AS payment,
-                                               COALESCE(SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') THEN i.qty ELSE 0 END), 0) AS totalCups,
-                                               COALESCE(SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') THEN i.qty * i.unit_price ELSE 0 END), 0) AS revenue,
-                                               GROUP_CONCAT(CONCAT(i.product_name, '×', i.qty) ORDER BY i.item_id SEPARATOR '、') AS itemsSummary
-                                        FROM pos_order o
-                                        JOIN store st ON st.store_id = o.store_id
-                                        LEFT JOIN order_item i ON i.order_id = o.order_id
-                                                        WHERE""" + " " + orderDateCondition + " \n"
-                                        + """
-                                                        GROUP BY o.order_id, st.name, o.business_date, o.created_at, o.status, o.payment
-                                                        ORDER BY o.order_id DESC
-                                                        LIMIT 100
-                                                        """,
-                        params);
-
-        // 5. 各分店營運比較：同期間每間分店的營收、訂單、杯數、報廢（有篩選分店時只會有那一間）
+        // 4. 各分店營運比較：同期間每間分店的營收、訂單、杯數、報廢（有篩選分店時只會有那一間）
         String storeFilter = scope == null ? "" : " WHERE st.store_id IN (" + inList + ")";
         String salesDate = "o.business_date BETWEEN ? AND ?";
         String wasteDate = "w.business_date BETWEEN ? AND ?";
@@ -282,7 +259,7 @@ public class HqReportController {
             return row;
         }).toList();
 
-        Map<String, Object> result = new LinkedHashMap<>();result.put("mode",isRange?"range":isDay?"day":"month");result.put("from",start.toString());result.put("to",end.toString());result.put("date",targetDate.toString());result.put("year",targetYear);result.put("month",targetMonth);result.put("storeId",storeId);result.put("storeIds",scope);result.put("summary",summary);result.put("trend",trend);result.put("topProducts",topProducts);result.put("orders",orders);result.put("byStore",byStore);return result;
+        Map<String, Object> result = new LinkedHashMap<>();result.put("mode",isRange?"range":isDay?"day":"month");result.put("from",start.toString());result.put("to",end.toString());result.put("date",targetDate.toString());result.put("year",targetYear);result.put("month",targetMonth);result.put("storeId",storeId);result.put("storeIds",scope);result.put("summary",summary);result.put("trend",trend);result.put("topProducts",topProducts);result.put("byStore",byStore);return result;
     }
 
     /** storeId 和 storeIds 合在一起、去掉重複；都沒給回傳 null（＝全部分店）。 */

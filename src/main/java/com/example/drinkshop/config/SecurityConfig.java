@@ -130,7 +130,7 @@ public class SecurityConfig {
                         // 物料消耗統計：只限店長與總部查看
                         .requestMatchers("/api/inventory-consumption", "/api/inventory-consumption/**")
                         .hasAnyRole("MANAGER", "HQ")
-                        // 總部營運報表（日／月營收、熱銷排行、訂單紀錄）：只限 HQ 總部帳號查看
+                        // 總部營運報表（日／月營收、熱銷排行）：只限 HQ 總部帳號查看
                         .requestMatchers("/api/hq-reports", "/api/hq-reports/**")
                         .hasRole("HQ")
                         // 總部分店管理（055）：只限 HQ

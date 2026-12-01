@@ -277,8 +277,8 @@ class MultiStoreApiTest {
         // 前鎮店：測試資料原本 4 張＋今天 1 張；測試店：2 張
         as("hq",get("/api/hq-reports").param("mode","day").param("date","2026-10-28").param("storeId","2"))
             .andExpect(jsonPath("$.summary.orderCount").value(2))
-            // H2 會把欄位別名轉小寫，所以只檢查值（MySQL 是 storeName）
-            .andExpect(jsonPath("$.orders[0]",hasValue("測試店")));
+            .andExpect(jsonPath("$.byStore[0].storeName").value("測試店"))
+            .andExpect(jsonPath("$.orders").doesNotExist());
         as("hq",get("/api/hq-reports").param("mode","day").param("date","2026-10-28").param("storeId","1"))
             .andExpect(jsonPath("$.summary.orderCount").value(3));
         as("hq",get("/api/hq-reports").param("mode","day").param("date","2026-10-28"))
