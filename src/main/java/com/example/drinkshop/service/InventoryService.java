@@ -135,7 +135,7 @@ public class InventoryService {
         // 停售是各店的（052）：改這間店的 store_topping，主檔的 on_sale（總部上架）不動。回傳新物件，不改到 JPA 實體
         Topping topping = getToppingById(toppingId);
         boolean value = onSale != null && onSale;
-        sale.setOnSale(SaleStatusRepository.Kind.TOPPING, storeId, toppingId, value);
+        sale.setOnSale(SaleStatusRepository.Kind.TOPPING, storeId, toppingId, value, null);   // 這支舊 API 只有永久售完
         return new Topping(topping.getToppingId(), topping.getName(), topping.getPrice(), topping.getInventoryId(), topping.getPrepId(),
                 value && Boolean.TRUE.equals(topping.getOnSale()));
     }

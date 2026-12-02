@@ -10,11 +10,11 @@ import java.util.*;
 import static com.example.drinkshop.repository.PosRepository.flag;
 
 /**
- * 停售管理（028）：飲品、加料、原料、半成品都可以停售。
+ * 售完管理（028；063 起「停售」改叫「售完」，分今日售完、永久售完）：飲品、加料、原料、半成品都可以售完。
  * 原料或半成品停售時，用到它的飲品與加料一起不能賣（點餐菜單不顯示、送單會擋）；
  * 飲品、加料自己的停售狀態不會被改寫，所以原料恢復販售後它們會自動恢復。
  * 半成品的材料可以是別的半成品（043）；每項材料的 link（044）決定它停售時要不要連動，link＝TRUE 會一路往上連動。
- * 分店（052）：停售、售完是目前登入帳號那間店的。
+ * 分店（052）：售完是目前登入帳號那間店的。今日售完記成「售完到今天」，過了今天自動恢復（見 SaleStatusRepository）。
  */
 @Service
 public class SaleStatusService {
@@ -27,6 +27,7 @@ public class SaleStatusService {
         long store = stores.id();
         // 原料
         Map<Long, String> invName = new LinkedHashMap<>(), invCategory = new HashMap<>();
+        Map<Long, java.time.LocalDate> invUntil = new HashMap<>(), prepUntil = new HashMap<>();
         Set<Long> invStopped = new HashSet<>(), invHidden = new HashSet<>();
         for (var r : repo.inventories(store)) {
             long id = id(r, "inventory_id");
@@ -34,6 +35,7 @@ public class SaleStatusService {
             invName.put(id, (String) r.get("name"));
             invCategory.put(id, (String) r.get("category"));
             if (!flag(r, "on_sale")) invStopped.add(id);
+            invUntil.put(id, until(r));
         }
         // 半成品與它的原料
         Map<Long, String> prepName = new LinkedHashMap<>(), prepCategory = new HashMap<>();
@@ -47,6 +49,7 @@ public class SaleStatusService {
             prepCategory.put(id, (String) r.get("category"));
             prepInv.put(id, new ArrayList<>());
             if (!flag(r, "on_sale")) prepSelfStopped.add(id);
+            prepUntil.put(id, until(r));
             if (!flag(r, "show_in_sale")) prepHidden.add(id);
         }
         // 材料可以是原料或別的半成品（043）；link（044）決定它停售時這個半成品要不要跟著停
@@ -99,7 +102,7 @@ public class SaleStatusService {
             var stoppedBy = stoppedBy(inv, preps, invName, invStopped, prepName, prepSelfStopped, prepAllInv, prepAllSub);
             boolean onSale = flag(r, "on_sale");
             products.add(new ProductStatus(pid, (String) r.get("name"), (String) r.get("category"), onSale,
-                onSale && !flag(r, "sold_out") && stoppedBy.isEmpty(), List.copyOf(inv), List.copyOf(preps), stoppedBy, flag(r, "show_in_sale"), flag(r, "sold_out")));
+                onSale && stoppedBy.isEmpty(), List.copyOf(inv), List.copyOf(preps), stoppedBy, flag(r, "show_in_sale"), until(r)));
         }
 
         List<ToppingStatus> toppings = new ArrayList<>();
@@ -117,13 +120,13 @@ public class SaleStatusService {
                 invName, invStopped, prepName, prepSelfStopped, prepAllInv, prepAllSub);
             boolean onSale = flag(r, "on_sale");
             toppings.add(new ToppingStatus(tid, (String) r.get("name"), onSale, onSale && stoppedBy.isEmpty(), inv, prep, stoppedBy,
-                flag(r, "show_in_sale")));
+                flag(r, "show_in_sale"), until(r)));
         }
 
         List<InventoryStatus> inventories = new ArrayList<>();
         invName.forEach((id, name) -> inventories.add(new InventoryStatus(id, name, invCategory.get(id), !invStopped.contains(id),
             List.copyOf(invUsedByProduct.getOrDefault(id, Set.of())), List.copyOf(invUsedByTopping.getOrDefault(id, Set.of())),
-            !invHidden.contains(id))));
+            !invHidden.contains(id), invUntil.get(id))));
         List<PrepStatus> preps = new ArrayList<>();
         prepName.forEach((id, name) -> {
             boolean available = !prepSelfStopped.contains(id)
@@ -133,12 +136,12 @@ public class SaleStatusService {
                 List.copyOf(prepInv.getOrDefault(id, List.of())), List.copyOf(prepSub.getOrDefault(id, List.of())),
                 List.copyOf(prepIngredients.getOrDefault(id, List.of())),
                 List.copyOf(prepUsedByProduct.getOrDefault(id, Set.of())), List.copyOf(prepUsedByTopping.getOrDefault(id, Set.of())),
-                !prepHidden.contains(id)));
+                !prepHidden.contains(id), prepUntil.get(id)));
         });
         return new SaleStatus(inventories, preps, products, toppings);
     }
 
-    /** 一次儲存多項停售／恢復；任一項找不到就整批不存。 */
+    /** 一次儲存多項售完／恢復；任一項找不到就整批不存。 */
     @Transactional
     public SaleStatus update(Update request) {
         long store = stores.id();
@@ -147,14 +150,6 @@ public class SaleStatusService {
         total += apply(store, Kind.PREP, request.preps());
         total += apply(store, Kind.PRODUCT, request.products());
         total += apply(store, Kind.TOPPING, request.toppings());
-        if (request.soldOutProducts() != null) {
-            Set<Long> seen = new HashSet<>();
-            for (var change : request.soldOutProducts()) {
-                if (!seen.add(change.id())) throw ApiException.bad("飲品售完設定重複：" + change.id());
-                if (repo.setSoldOut(store, change.id(), change.soldOut()) == 0) throw ApiException.missing("找不到這個飲品：" + change.id());
-                total++;
-            }
-        }
         if (total == 0) throw ApiException.bad("沒有要變更的項目");
         return status();
     }
@@ -171,9 +166,12 @@ public class SaleStatusService {
     private int apply(long store, Kind kind, List<Change> changes) {
         if (changes == null || changes.isEmpty()) return 0;
         Set<Long> seen = new HashSet<>();
+        // 今日售完：售完到今天（台北時間），明天自動恢復；沒給或 false＝永久售完
+        var today = repo.today();
         for (var c : changes) {
             if (!seen.add(c.id())) throw ApiException.bad(kind.label + "重複：" + c.id());
-            if (repo.setOnSale(kind, store, c.id(), c.onSale()) == 0) throw ApiException.missing("找不到這個" + kind.label + "：" + c.id());
+            var until = Boolean.TRUE.equals(c.todayOnly()) ? today : null;
+            if (repo.setOnSale(kind, store, c.id(), c.onSale(), until) == 0) throw ApiException.missing("找不到這個" + kind.label + "：" + c.id());
         }
         return changes.size();
     }
@@ -200,4 +198,11 @@ public class SaleStatusService {
         for (long sub : linkSub.getOrDefault(prep, List.of())) expand(sub, level + 1, linkInv, linkSub, invOut, seenPreps);
     }
     private static long id(Map<String, Object> row, String key) { return ((Number) row.get(key)).longValue(); }
+    /** 資料庫的 DATE 可能讀成 java.sql.Date 或 LocalDate。 */
+    private static java.time.LocalDate until(Map<String, Object> row) {
+        Object v = row.get("sold_out_until");
+        if (v instanceof java.sql.Date d) return d.toLocalDate();
+        if (v instanceof java.time.LocalDate d) return d;
+        return v == null ? null : java.time.LocalDate.parse(v.toString().substring(0, 10));
+    }
 }

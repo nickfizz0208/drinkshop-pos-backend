@@ -43,6 +43,9 @@ CREATE TABLE staff_account (
   name VARCHAR(50) NOT NULL,
   level ENUM('TRAINEE','STAFF','POS','POS_BACK','MANAGER','HQ') NOT NULL,
   pin_hash VARCHAR(255) NULL,
+  clock_pin_hash VARCHAR(100) NULL,
+  clock_pin_failed INT NOT NULL DEFAULT 0,
+  clock_pin_locked_until DATETIME(6) NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   CONSTRAINT fk_staff_store FOREIGN KEY (store_id) REFERENCES store(store_id),
@@ -370,6 +373,28 @@ CREATE TABLE shift_staff (
 );
 CREATE INDEX idx_shift_staff_on_duty ON shift_staff(store_id, business_date, staff_id, clock_out_at);
 
+-- 064：打卡修改紀錄（店長修改、刪除打卡，重設打卡密碼）
+CREATE TABLE shift_staff_audit_log (
+  log_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  action VARCHAR(10) NOT NULL,
+  shift_staff_id BIGINT NULL,
+  staff_id BIGINT NOT NULL,
+  business_date DATE NULL,
+  old_clock_in_at DATETIME(6) NULL,
+  old_clock_out_at DATETIME(6) NULL,
+  new_clock_in_at DATETIME(6) NULL,
+  new_clock_out_at DATETIME(6) NULL,
+  reason VARCHAR(100) NOT NULL,
+  changed_by BIGINT NOT NULL,
+  changed_at DATETIME(6) NOT NULL,
+  CONSTRAINT fk_shift_audit_store FOREIGN KEY (store_id) REFERENCES store (store_id),
+  CONSTRAINT fk_shift_audit_staff FOREIGN KEY (staff_id) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_shift_audit_by FOREIGN KEY (changed_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT chk_shift_audit_action CHECK (action IN ('UPDATE', 'DELETE', 'PIN_RESET'))
+);
+CREATE INDEX idx_shift_audit_store ON shift_staff_audit_log(store_id, changed_at);
+
 CREATE TABLE shift_template (
   template_id BIGINT PRIMARY KEY AUTO_INCREMENT,
   store_id BIGINT NULL,
@@ -555,7 +580,8 @@ CREATE TABLE prep_waste (
 );
 CREATE INDEX idx_prep_waste_date ON prep_waste (store_id, business_date, wasted_at);
 
--- 052：各店庫存與停售。沒有資料列＝照預設（帳面 0、販售中）。
+-- 052：各店庫存與售完。沒有資料列＝照預設（帳面 0、販售中）。
+-- 063：sold_out_until＝售完到哪一天（今日售完）；NULL＝永久售完。過了那一天自動算販售中。
 CREATE TABLE store_inventory (
   store_id BIGINT NOT NULL,
   inventory_id BIGINT NOT NULL,
@@ -565,6 +591,7 @@ CREATE TABLE store_inventory (
   reported_by BIGINT NULL,
   reported_at DATETIME(6) NULL,
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  sold_out_until DATE NULL,
   PRIMARY KEY (store_id, inventory_id),
   CONSTRAINT fk_store_inventory_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT fk_store_inventory_inventory FOREIGN KEY (inventory_id) REFERENCES inventory(inventory_id),
@@ -577,6 +604,7 @@ CREATE TABLE store_prep (
   store_id BIGINT NOT NULL,
   prep_id BIGINT NOT NULL,
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  sold_out_until DATE NULL,
   PRIMARY KEY (store_id, prep_id),
   CONSTRAINT fk_store_prep_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT fk_store_prep_prep FOREIGN KEY (prep_id) REFERENCES prep_item(prep_id)
@@ -585,6 +613,7 @@ CREATE TABLE store_product (
   store_id BIGINT NOT NULL,
   product_id BIGINT NOT NULL,
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  sold_out_until DATE NULL,
   sold_out BOOLEAN NOT NULL DEFAULT FALSE,
   PRIMARY KEY (store_id, product_id),
   CONSTRAINT fk_store_product_store FOREIGN KEY (store_id) REFERENCES store(store_id),
@@ -594,6 +623,7 @@ CREATE TABLE store_topping (
   store_id BIGINT NOT NULL,
   topping_id BIGINT NOT NULL,
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
+  sold_out_until DATE NULL,
   PRIMARY KEY (store_id, topping_id),
   CONSTRAINT fk_store_topping_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT fk_store_topping_topping FOREIGN KEY (topping_id) REFERENCES topping(topping_id)

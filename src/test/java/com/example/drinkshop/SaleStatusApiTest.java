@@ -182,7 +182,7 @@ class SaleStatusApiTest {
         mvc.perform(post("/api/orders").with(login("s_pos",PASSWORD)).contentType("application/json")
             .content(json.writeValueAsBytes(request)))
             .andExpect(status().isConflict())
-            .andExpect(jsonPath("$.message",containsString("紅茶包 停售")));
+            .andExpect(jsonPath("$.message",containsString("紅茶包 售完")));
     }
 
     @Test
@@ -238,7 +238,7 @@ class SaleStatusApiTest {
             mvc.perform(post("/api/orders").with(login("s_pos",PASSWORD)).contentType("application/json")
                 .content(json.writeValueAsBytes(request)))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message",containsString("珍珠 停售")));
+                .andExpect(jsonPath("$.message",containsString("珍珠 售完")));
         }
         assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM pos_order",Integer.class));
     }

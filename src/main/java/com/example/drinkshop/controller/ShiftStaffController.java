@@ -25,11 +25,11 @@ public class ShiftStaffController {
     /** POST /api/shift-staff/clock-in { staffId } */
     @PostMapping("/clock-in")
     @ResponseStatus(HttpStatus.CREATED)
-    Response clockIn(@Valid @RequestBody Clock request) { return service.clockIn(request.staffId()); }
+    Response clockIn(@Valid @RequestBody Clock request) { return service.clockIn(request.staffId(), request.pin()); }
 
     /** POST /api/shift-staff/clock-out { staffId } */
     @PostMapping("/clock-out")
-    Response clockOut(@Valid @RequestBody Clock request) { return service.clockOut(request.staffId()); }
+    Response clockOut(@Valid @RequestBody Clock request) { return service.clockOut(request.staffId(), request.pin()); }
 
     /** GET /api/shift-staff/today：今天開班狀態＋打卡紀錄（打卡頁用） */
     @GetMapping("/today")
@@ -68,10 +68,36 @@ public class ShiftStaffController {
         return service.update(id, request, principal.getName());
     }
 
-    /** DELETE /api/shift-staff/{id}：店長刪除打錯的紀錄 */
+    /** DELETE /api/shift-staff/{id}?reason=...：店長刪除打錯的紀錄（要填原因，會留紀錄） */
     @DeleteMapping("/{id}")
-    Map<String, Object> delete(@PathVariable("id") long id, Principal principal) {
-        service.delete(id, principal.getName());
+    Map<String, Object> delete(@PathVariable("id") long id, @RequestParam(name = "reason", required = false) String reason,
+                               Principal principal) {
+        service.delete(id, reason, principal.getName());
         return Map.of("success", true);
+    }
+
+    /** GET /api/shift-staff/pin：自己有沒有設定打卡密碼 { set } */
+    @GetMapping("/pin")
+    Map<String, Object> pinStatus(Principal principal) { return Map.of("set", service.ownPinSet(principal.getName())); }
+
+    /** PUT /api/shift-staff/pin { password, pin }：設定自己的打卡密碼（個人帳號，要再輸入登入密碼） */
+    @PutMapping("/pin")
+    Map<String, Object> setPin(@Valid @RequestBody PinSet request, Principal principal) {
+        service.setOwnPin(principal.getName(), request.password(), request.pin());
+        return Map.of("success", true);
+    }
+
+    /** POST /api/shift-staff/pin/{staffId}/reset { reason }：店長重設（清掉）員工的打卡密碼 */
+    @PostMapping("/pin/{staffId}/reset")
+    Map<String, Object> resetPin(@PathVariable("staffId") long staffId, @Valid @RequestBody PinReset request, Principal principal) {
+        service.resetPin(staffId, request.reason(), principal.getName());
+        return Map.of("success", true);
+    }
+
+    /** GET /api/shift-staff/audit?month=YYYY-MM&storeId=：打卡修改紀錄（店長看自己店；總部看全部或指定分店） */
+    @GetMapping("/audit")
+    List<AuditEntry> audit(@RequestParam(name = "month", required = false) @DateTimeFormat(pattern = "yyyy-MM") java.time.YearMonth month,
+                           @RequestParam(name = "storeId", required = false) Long storeId, Principal principal) {
+        return service.auditLog(month, storeId, principal.getName());
     }
 }

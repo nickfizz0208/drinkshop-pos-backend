@@ -42,3 +42,6 @@ out/
 # POS local connection, demo credentials and photos
 .pos-local.properties
 uploads/
+
+# Claude 檢查用的暫存檔
+Claude outputs/

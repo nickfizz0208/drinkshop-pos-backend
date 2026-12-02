@@ -15,15 +15,17 @@ public class StaffController {
     private final com.example.drinkshop.service.CurrentStore stores;
     public StaffController(PosRepository pos, com.example.drinkshop.service.CurrentStore stores) { this.pos = pos; this.stores = stores; }
 
-    public record StaffOption(long staffId, String name, String level) {}
+    /** clockPinSet：有沒有設定打卡密碼（064）；沒設定的人不能打卡，打卡頁會提示。 */
+    public record StaffOption(long staffId, String name, String level, boolean clockPinSet) {}
 
     /** GET /api/staff：只列出目前登入帳號那間店的員工（052）。 */
     @GetMapping
     List<StaffOption> list() {
-        return pos.rows("SELECT staff_id, name, level FROM staff_account WHERE active = TRUE AND level NOT IN ('POS', 'POS_BACK') AND store_id = ? ORDER BY staff_id",
+        return pos.rows("SELECT staff_id, name, level, clock_pin_hash IS NOT NULL AS pin_set FROM staff_account WHERE active = TRUE AND level NOT IN ('POS', 'POS_BACK') AND store_id = ? ORDER BY staff_id",
                 stores.id())
             .stream()
-            .map(r -> new StaffOption(PosRepository.number(r, "staff_id"), (String) r.get("name"), (String) r.get("level")))
+            .map(r -> new StaffOption(PosRepository.number(r, "staff_id"), (String) r.get("name"), (String) r.get("level"),
+                PosRepository.flag(r, "pin_set")))
             .toList();
     }
 }

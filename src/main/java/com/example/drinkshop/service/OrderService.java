@@ -78,13 +78,12 @@ public class OrderService {
         // 一張訂單有多筆 Item；每筆可有多杯，但共用杯型、冰甜、加料與備註。
         for (Item item:request.items()) {
             var product=repo.product(item.productId());
-            // 停售、售完是各店自己的（052）
-            if (sale.productSelfStopped(store.id(),item.productId())) throw ApiException.conflict("飲品已停售");
-            if (sale.productSoldOut(store.id(),item.productId())) throw ApiException.conflict("飲品已售完");
+            // 售完是各店自己的（052、063）
+            if (sale.productSelfStopped(store.id(),item.productId())) throw ApiException.conflict("「"+product.get("name")+"」已售完");
             rules.validate(item,product);
-            // 原料或半成品停售（028）：用到它的飲品一起停售
+            // 原料或半成品售完（028）：用到它的飲品一起售完
             var stopped=sale.stoppedMaterialsOfProduct(store.id(),item.productId());
-            if (!stopped.isEmpty()) throw ApiException.conflict("「"+product.get("name")+"」已停售（"+String.join("、",stopped)+" 停售）");
+            if (!stopped.isEmpty()) throw ApiException.conflict("「"+product.get("name")+"」已售完（"+String.join("、",stopped)+" 售完）");
             BigDecimal price=sizePrice(product,item.size());
             // 同一種加料可以加兩份（039）：照加入順序合成「哪一種、幾份」，每份都算錢
             var counts=new LinkedHashMap<Long,Integer>();
@@ -98,12 +97,12 @@ public class OrderService {
             for (var entry:counts.entrySet()) {
                 long id=entry.getKey(); int count=entry.getValue();
                 var topping=new LinkedHashMap<>(repo.topping(id));
-                if (sale.toppingSelfStopped(store.id(),id)) throw ApiException.conflict("加料已下架");
+                if (sale.toppingSelfStopped(store.id(),id)) throw ApiException.conflict("加料「"+topping.get("name")+"」已售完");
                 // 每種加料最多幾份記在資料庫 topping.max_qty（040）
                 int max=number(topping,"max_qty") > 0 ? (int)number(topping,"max_qty") : 1;
                 if (count>max) throw ApiException.bad("「"+topping.get("name")+"」最多加 "+max+" 份");
                 var toppingStopped=sale.stoppedMaterialsOfTopping(store.id(),id);
-                if (!toppingStopped.isEmpty()) throw ApiException.conflict("加料「"+topping.get("name")+"」已停售（"+String.join("、",toppingStopped)+" 停售）");
+                if (!toppingStopped.isEmpty()) throw ApiException.conflict("加料「"+topping.get("name")+"」已售完（"+String.join("、",toppingStopped)+" 售完）");
                 int freeQty=Long.valueOf(id).equals(freeToppingId) ? 1 : 0;
                 price=price.add(Money.from(topping,"price").multiply(BigDecimal.valueOf(count-freeQty)));
                 topping.put("qty",count);

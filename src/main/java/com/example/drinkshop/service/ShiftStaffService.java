@@ -23,7 +23,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 上下班打卡。打卡選名字即可；修改、刪除紀錄限店長以上（店長需用自己的帳號登入）。
+ * 上下班打卡。打卡選名字並輸入本人的打卡密碼（064，防止代打卡）；修改、刪除紀錄限店長以上（店長需用自己的帳號登入）。
+ * 店長修改、刪除打卡紀錄、重設打卡密碼都要填原因，寫進 shift_staff_audit_log（064），店長、總部查得到。
  * 必須當天已開班（daily_shift 為 OPEN）才能上班打卡；同一人還在班時不能重複上班打卡。
  * 隱私：店長看得到所有人的紀錄；其他人只看得到「目前在班的人」和自己的紀錄（工時與薪資相關）。
  * 分店（052）：只看、只改目前登入帳號那間店的紀錄；打卡的人也必須是這間店的員工。總部帳號不能用。
@@ -40,11 +41,14 @@ public class ShiftStaffService {
     private final PosRepository pos;
     private final Clock clock;
     private final CurrentStore stores;
+    private final ClockPinService pins;
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
 
     public ShiftStaffService(ShiftStaffRepository shiftStaff, DailyShiftRepository shifts,
-            StaffScheduleRepository schedules, OrderService orders, PosRepository pos, Clock clock, CurrentStore stores) {
+            StaffScheduleRepository schedules, OrderService orders, PosRepository pos, Clock clock, CurrentStore stores,
+            ClockPinService pins) {
+        this.pins = pins;
         this.shiftStaff = shiftStaff;
         this.shifts = shifts;
         this.schedules = schedules;
@@ -60,9 +64,10 @@ public class ShiftStaffService {
 
     // ---------- 打卡 ----------
 
-    public Response clockIn(long staffId) {
+    public Response clockIn(long staffId, String pin) {
         long store = stores.id();
         requireActiveStaff(staffId);
+        requirePin(staffId, pin);
         var date = today();
         var shift = pos.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", store, date);
         if (shift.isEmpty()) throw ApiException.conflict("今天還沒開班，不能打卡上班");
@@ -73,9 +78,10 @@ public class ShiftStaffService {
         return toResponse(shiftStaff.saveAndFlush(new ShiftStaff(store, date, staffId, LocalDateTime.now(clock))));
     }
 
-    public Response clockOut(long staffId) {
+    public Response clockOut(long staffId, String pin) {
         long store = stores.id();
         requireStaffOfStore(staffId);
+        requirePin(staffId, pin);
         var candidate = shiftStaff.findFirstByStaffIdAndBusinessDateGreaterThanEqualAndClockOutAtIsNullAndClockOutSourceIsNullOrderByClockInAtDesc(staffId, today().minusDays(1))
                 .orElseThrow(() -> ApiException.conflict("這位員工目前不在班"));
         pos.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", store, candidate.getBusinessDate());
@@ -157,8 +163,11 @@ public class ShiftStaffService {
     public Response update(long id, Update request, String username) {
         var manager = requireManager(username);
         var record = find(id);
+        String why = requireReason(request.reason());
         pos.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", record.getStoreId(), record.getBusinessDate());
         entityManager.refresh(record);
+        var oldIn = record.getClockInAt();
+        var oldOut = record.getClockOutAt();
         if (request.clockOutAt() != null && request.clockOutAt().isBefore(request.clockInAt()))
             throw ApiException.bad("下班時間不能早於上班時間");
         // 改回「還在班」時，不能跟同一人同一天另一筆在班紀錄重複
@@ -171,12 +180,114 @@ public class ShiftStaffService {
         record.setClockOutSource(null);
         record.setUpdatedBy(manager.id());
         record.setUpdatedAt(LocalDateTime.now(clock));
-        return toResponse(shiftStaff.saveAndFlush(record));
+        var saved = shiftStaff.saveAndFlush(record);
+        audit("UPDATE", record, oldIn, oldOut, request.clockInAt(), request.clockOutAt(), why, manager.id());
+        return toResponse(saved);
     }
 
-    public void delete(long id, String username) {
-        requireManager(username);
-        shiftStaff.delete(find(id));
+    public void delete(long id, String reason, String username) {
+        var manager = requireManager(username);
+        var record = find(id);   // 先找紀錄：別間店的當作找不到
+        String why = requireReason(reason);
+        audit("DELETE", record, record.getClockInAt(), record.getClockOutAt(), null, null, why, manager.id());
+        shiftStaff.delete(record);
+    }
+
+    // ---------- 打卡密碼（064） ----------
+
+    /** 打卡密碼檢查走 ClockPinService 的獨立交易：錯的次數要留下來，打卡本身照樣失敗。 */
+    private void requirePin(long staffId, String pin) {
+        var result = pins.check(staffId, pin);
+        if (!result.ok()) throw new ApiException(result.status(), result.message());
+    }
+
+    /** 員工設定自己的打卡密碼。 */
+    public void setOwnPin(String username, String password, String pin) {
+        pins.setOwn(actor(username), password, pin);
+    }
+
+    /** 自己有沒有設定打卡密碼。 */
+    @Transactional(readOnly = true)
+    public boolean ownPinSet(String username) {
+        return pins.isSet(actor(username).id());
+    }
+
+    /** 店長重設（清掉）這間店員工的打卡密碼，要填原因，留在修改紀錄。 */
+    public void resetPin(long staffId, String reason, String username) {
+        var manager = requireManager(username);
+        String why = requireReason(reason);
+        requireStaffOfStore(staffId);
+        pins.clear(staffId);
+        pos.update("""
+            INSERT INTO shift_staff_audit_log(store_id,action,shift_staff_id,staff_id,business_date,reason,changed_by,changed_at)
+            VALUES (?,'PIN_RESET',NULL,?,NULL,?,?,?)
+            """, stores.id(), staffId, why, manager.id(), LocalDateTime.now(clock));
+    }
+
+    // ---------- 修改紀錄（064） ----------
+
+    /** 店長修改、刪除的紀錄：時間前後、原因、誰改的。只新增不修改。 */
+    private void audit(String action, ShiftStaff record, LocalDateTime oldIn, LocalDateTime oldOut,
+                       LocalDateTime newIn, LocalDateTime newOut, String reason, long by) {
+        pos.update("""
+            INSERT INTO shift_staff_audit_log(store_id,action,shift_staff_id,staff_id,business_date,
+              old_clock_in_at,old_clock_out_at,new_clock_in_at,new_clock_out_at,reason,changed_by,changed_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """, record.getStoreId(), action, record.getId(), record.getStaffId(), record.getBusinessDate(),
+            oldIn, oldOut, newIn, newOut, reason, by, LocalDateTime.now(clock));
+    }
+
+    private static String requireReason(String reason) {
+        if (reason == null || reason.isBlank()) throw ApiException.bad("請填寫修改原因");
+        String r = reason.trim();
+        if (r.length() > 100) throw ApiException.bad("修改原因最多 100 個字");
+        return r;
+    }
+
+    /**
+     * 某個月的修改紀錄（新的在前）。店長看自己這間店；總部看全部，或用 storeId 指定分店。
+     */
+    @Transactional(readOnly = true)
+    public List<com.example.drinkshop.dto.ShiftStaffDtos.AuditEntry> auditLog(java.time.YearMonth month, Long storeId, String username) {
+        var viewer = actor(username);
+        boolean hq = "HQ".equals(viewer.level());
+        if (!hq && !MANAGER_LEVELS.contains(viewer.level()))
+            throw new ApiException(HttpStatus.FORBIDDEN, "只有店長、總部可以看打卡修改紀錄");
+        var m = month != null ? month : java.time.YearMonth.from(today());
+        Long store = hq ? storeId : Long.valueOf(stores.id());
+        String where = store == null ? "" : " AND a.store_id=" + store.longValue();
+        return pos.rows("""
+            SELECT a.*, s.name AS staff_name, b.name AS changed_by_name, st.name AS store_name
+            FROM shift_staff_audit_log a
+            JOIN staff_account s ON s.staff_id=a.staff_id
+            JOIN staff_account b ON b.staff_id=a.changed_by
+            JOIN store st ON st.store_id=a.store_id
+            WHERE a.changed_at>=? AND a.changed_at<?""" + where + """
+
+            ORDER BY a.changed_at DESC, a.log_id DESC
+            """, m.atDay(1).atStartOfDay(), m.plusMonths(1).atDay(1).atStartOfDay())
+            .stream().map(r -> new com.example.drinkshop.dto.ShiftStaffDtos.AuditEntry(
+                PosRepository.number(r, "log_id"), PosRepository.number(r, "store_id"), (String) r.get("store_name"),
+                (String) r.get("action"), r.get("shift_staff_id") == null ? null : PosRepository.number(r, "shift_staff_id"),
+                PosRepository.number(r, "staff_id"), (String) r.get("staff_name"), date(r.get("business_date")),
+                dateTime(r.get("old_clock_in_at")), dateTime(r.get("old_clock_out_at")),
+                dateTime(r.get("new_clock_in_at")), dateTime(r.get("new_clock_out_at")),
+                (String) r.get("reason"), PosRepository.number(r, "changed_by"), (String) r.get("changed_by_name"),
+                dateTime(r.get("changed_at"))))
+            .toList();
+    }
+
+    private static LocalDate date(Object v) {
+        if (v == null) return null;
+        if (v instanceof java.sql.Date d) return d.toLocalDate();
+        if (v instanceof LocalDate d) return d;
+        return LocalDate.parse(v.toString().substring(0, 10));
+    }
+    private static LocalDateTime dateTime(Object v) {
+        if (v == null) return null;
+        if (v instanceof java.sql.Timestamp t) return t.toLocalDateTime();
+        if (v instanceof LocalDateTime t) return t;
+        return LocalDateTime.parse(v.toString().replace(' ', 'T'));
     }
 
     // ---------- 共用（checklist 也會用到） ----------
