@@ -66,7 +66,7 @@ public class JwtService {
     /** 登入成功後發 token。POS 共用帳號可用一整個營業日，個人帳號較短，避免離開後被別人接著用。 */
     public Token issue(String username, String level) {
         Instant now = clock.instant();
-        Instant expiresAt = now.plus("POS".equals(level) ? posTtl : staffTtl);
+        Instant expiresAt = now.plus(("POS".equals(level) || "POS_BACK".equals(level)) ? posTtl : staffTtl);
         Map<String, Object> claims = new LinkedHashMap<>();
         claims.put("sub", username);
         claims.put("iat", now.getEpochSecond());

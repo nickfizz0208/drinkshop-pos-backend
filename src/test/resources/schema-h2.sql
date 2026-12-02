@@ -41,7 +41,7 @@ CREATE TABLE staff_account (
   username VARCHAR(50) NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
   name VARCHAR(50) NOT NULL,
-  level ENUM('TRAINEE','STAFF','POS','MANAGER','HQ') NOT NULL,
+  level ENUM('TRAINEE','STAFF','POS','POS_BACK','MANAGER','HQ') NOT NULL,
   pin_hash VARCHAR(255) NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -106,7 +106,7 @@ CREATE TABLE product (
   main BOOLEAN NOT NULL DEFAULT FALSE,
   color_tone ENUM('RED','ORANGE','YELLOW','GREEN','PURPLE','WHITE','CREAM','BROWN') NULL,
   recipe_steps TEXT NOT NULL,
-  min_view_level ENUM('TRAINEE','STAFF','POS','MANAGER','HQ') NOT NULL DEFAULT 'TRAINEE',
+  min_view_level ENUM('TRAINEE','STAFF','POS','POS_BACK','MANAGER','HQ') NOT NULL DEFAULT 'TRAINEE',
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
   show_in_sale BOOLEAN NOT NULL DEFAULT TRUE,
   CHECK ((price_m IS NULL OR price_m >= 0) AND (price_l IS NULL OR price_l >= 0) AND (price_bottle IS NULL OR price_bottle >= 0)),
@@ -604,4 +604,43 @@ CREATE TABLE liquid_setting (
   setting_key VARCHAR(20) PRIMARY KEY,
   amount DECIMAL(11,3) NOT NULL,
   CONSTRAINT chk_liquid_setting_amount CHECK (amount >= 0)
+);
+
+-- 065：進貨申請
+CREATE TABLE purchase_request (
+  request_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  status VARCHAR(10) NOT NULL DEFAULT 'PENDING',
+  note VARCHAR(200) NULL,
+  requested_by BIGINT NOT NULL,
+  requested_at DATETIME(6) NOT NULL,
+  reviewed_by BIGINT NULL,
+  reviewed_at DATETIME(6) NULL,
+  review_note VARCHAR(200) NULL,
+  shipped_by BIGINT NULL,
+  shipped_at DATETIME(6) NULL,
+  received_by BIGINT NULL,
+  received_at DATETIME(6) NULL,
+  receive_note VARCHAR(200) NULL,
+  CONSTRAINT fk_purchase_store FOREIGN KEY (store_id) REFERENCES store (store_id),
+  CONSTRAINT fk_purchase_requested_by FOREIGN KEY (requested_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_purchase_reviewed_by FOREIGN KEY (reviewed_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_purchase_shipped_by FOREIGN KEY (shipped_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_purchase_received_by FOREIGN KEY (received_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT chk_purchase_status CHECK (status IN ('PENDING', 'APPROVED', 'SHIPPED', 'RECEIVED', 'REJECTED', 'CANCELLED'))
+);
+CREATE INDEX idx_purchase_store ON purchase_request(store_id, requested_at);
+CREATE INDEX idx_purchase_status ON purchase_request(status, requested_at);
+CREATE TABLE purchase_request_line (
+  line_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  request_id BIGINT NOT NULL,
+  inventory_id BIGINT NOT NULL,
+  requested_qty DECIMAL(12,2) NOT NULL,
+  approved_qty DECIMAL(12,2) NULL,
+  received_qty DECIMAL(12,2) NULL,
+  CONSTRAINT fk_purchase_line_request FOREIGN KEY (request_id) REFERENCES purchase_request (request_id),
+  CONSTRAINT fk_purchase_line_inventory FOREIGN KEY (inventory_id) REFERENCES inventory (inventory_id),
+  CONSTRAINT uq_purchase_line UNIQUE (request_id, inventory_id),
+  CONSTRAINT chk_purchase_line_qty CHECK (requested_qty > 0 AND (approved_qty IS NULL OR approved_qty >= 0)
+    AND (received_qty IS NULL OR received_qty >= 0))
 );

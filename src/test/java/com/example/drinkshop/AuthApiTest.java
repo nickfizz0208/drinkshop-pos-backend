@@ -74,7 +74,7 @@ class AuthApiTest {
         String token = login("a_pos", PASSWORD);
         mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
             .andExpect(status().isOk()).andExpect(jsonPath("$.staffId").value(901));
-        mvc.perform(get("/api/recipes").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        mvc.perform(get("/api/menu").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
     }
 
     @Test void wrongPasswordUnknownAndDisabledAccountsGetSameMessage() throws Exception {

@@ -89,15 +89,19 @@ public class SecurityConfig {
                         // 刪除會員：只限店長、總部（MemberService 也會再檢查一次）
                         .requestMatchers(HttpMethod.DELETE, "/api/members/*").hasAnyRole("MANAGER", "HQ")
                         .requestMatchers(HttpMethod.POST, "/api/wastages/order-item/*").hasRole("POS")
-                        // 櫃台作業只限門市 POS 共用帳號：日結、訂單、會員、外送路線、上下班打卡、目前在班。
-                        // 嚴格比對 POS，店長、總部用個人帳號也不行，要到 POS 機上操作。
+                        // 門市共用帳號分前台、後台（066）：
+                        //   POS（前台）：點餐、訂單管理、開關班、售完管理。
+                        //   POS_BACK（後台）：打卡上下班、備料、售完管理、外送點餐（下單、會員、外送路線）。
+                        // 店長、總部用個人帳號也不行，要到 POS 機上操作。
                         .requestMatchers(HttpMethod.POST, "/api/daily-shifts/*/reconcile").hasRole("MANAGER")
-                        .requestMatchers(HttpMethod.GET, "/api/daily-shifts/{date:[0-9]{4}-[0-9]{2}-[0-9]{2}}").hasAnyRole("POS", "MANAGER")
-                        .requestMatchers("/api/daily-shifts", "/api/daily-shifts/**",
-                                "/api/orders", "/api/orders/**",
-                                "/api/members", "/api/members/**", "/api/route", "/api/route/address", "/api/geo/reverse",
-                                "/api/shift-staff/clock-in", "/api/shift-staff/clock-out", "/api/shift-staff/on-duty")
-                        .hasRole("POS")
+                        .requestMatchers(HttpMethod.GET, "/api/daily-shifts/{date:[0-9]{4}-[0-9]{2}-[0-9]{2}}").hasAnyRole("POS", "POS_BACK", "MANAGER")
+                        // 上面那行讓後台查得到今天開班沒（外送點餐、打卡都要先開班）；開關班本身只限前台
+                        .requestMatchers("/api/daily-shifts", "/api/daily-shifts/**").hasRole("POS")
+                        .requestMatchers("/api/orders", "/api/orders/**",
+                                "/api/members", "/api/members/**", "/api/route", "/api/route/address", "/api/geo/reverse")
+                        .hasAnyRole("POS", "POS_BACK")
+                        .requestMatchers("/api/shift-staff/clock-in", "/api/shift-staff/clock-out", "/api/shift-staff/on-duty")
+                        .hasRole("POS_BACK")
                         // 今日打卡狀態：所有登入帳號都能看（POS 機打卡要知道開班沒、誰在班；一般員工只看得到在班的人和自己）
                         .requestMatchers(HttpMethod.GET, "/api/shift-staff/today").authenticated()
                         // 盤點審核、盤點類型的新增修改：只限店長、總部（查看在下面，個人帳號都可以）
@@ -112,16 +116,19 @@ public class SecurityConfig {
                         .hasAnyRole("STAFF", "MANAGER", "HQ")
                         // 停售管理：查看與設定都只限門市 POS、店長；原料、半成品的分類（029）只限店長
                         .requestMatchers(HttpMethod.PUT, "/api/sale-status/categories").hasRole("MANAGER")
-                        .requestMatchers("/api/sale-status", "/api/sale-status/**").hasAnyRole("POS", "MANAGER")
+                        .requestMatchers("/api/sale-status", "/api/sale-status/**").hasAnyRole("POS", "POS_BACK", "MANAGER")
                         // 櫃台與個人帳號可查看配方，店長與總部可編輯，總部可查詢全部半成品與原料以增減配方材料。
                         .requestMatchers(HttpMethod.GET, "/api/recipes/materials").hasRole("HQ")
                         .requestMatchers(HttpMethod.PUT, "/api/recipes/{productId:[0-9]+}").hasAnyRole("MANAGER", "HQ")
-                        .requestMatchers(HttpMethod.GET, "/api/recipes", "/api/recipes/categories",
-                                "/api/recipes/{productId:[0-9]+}")
-                        .hasAnyRole("POS", "TRAINEE", "STAFF", "MANAGER", "HQ")
-                        .requestMatchers(HttpMethod.HEAD, "/api/recipes", "/api/recipes/categories",
-                                "/api/recipes/{productId:[0-9]+}")
-                        .hasAnyRole("POS", "TRAINEE", "STAFF", "MANAGER", "HQ")
+                        // 066：POS 前台、後台不看配方頁（清單、分類）；但訂單管理的「看配方」要讀單一飲品，所以單筆照常
+                        .requestMatchers(HttpMethod.GET, "/api/recipes/{productId:[0-9]+}")
+                        .hasAnyRole("POS", "POS_BACK", "TRAINEE", "STAFF", "MANAGER", "HQ")
+                        .requestMatchers(HttpMethod.HEAD, "/api/recipes/{productId:[0-9]+}")
+                        .hasAnyRole("POS", "POS_BACK", "TRAINEE", "STAFF", "MANAGER", "HQ")
+                        .requestMatchers(HttpMethod.GET, "/api/recipes", "/api/recipes/categories")
+                        .hasAnyRole("TRAINEE", "STAFF", "MANAGER", "HQ")
+                        .requestMatchers(HttpMethod.HEAD, "/api/recipes", "/api/recipes/categories")
+                        .hasAnyRole("TRAINEE", "STAFF", "MANAGER", "HQ")
                         .requestMatchers("/api/recipes", "/api/recipes/**").denyAll()
                         // 打卡紀錄與盤點保留個人帳號權限。
                         .requestMatchers("/api/shift-staff", "/api/shift-staff/**",
@@ -136,12 +143,15 @@ public class SecurityConfig {
                         // 總部分店管理（055）：只限 HQ
                         .requestMatchers("/api/hq-stores", "/api/hq-stores/**")
                         .hasRole("HQ")
+                        // 進貨申請（065）：店長申請、取消、收貨；總部核准、退回、出貨、看紀錄
+                        .requestMatchers("/api/purchase-requests", "/api/purchase-requests/**").hasRole("MANAGER")
+                        .requestMatchers("/api/hq-purchase-requests", "/api/hq-purchase-requests/**").hasRole("HQ")
                         // 總部原料、半成品主檔：只限 HQ
                         .requestMatchers("/api/hq-materials", "/api/hq-materials/**")
                         .hasRole("HQ")
-                        // 備料（050）：門市 POS 共用帳號與店員、店長等個人帳號都可以登記；總部不用
+                        // 備料（050）：POS 後台共用帳號與店員、店長等個人帳號都可以登記；POS 前台、總部不用（066）
                         .requestMatchers("/api/prep-batches", "/api/prep-batches/**")
-                        .hasAnyRole("POS", "TRAINEE", "STAFF", "MANAGER")
+                        .hasAnyRole("POS_BACK", "TRAINEE", "STAFF", "MANAGER")
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().denyAll())
                 .build();

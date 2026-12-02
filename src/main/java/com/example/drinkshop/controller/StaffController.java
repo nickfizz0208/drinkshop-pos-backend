@@ -20,7 +20,7 @@ public class StaffController {
     /** GET /api/staff：只列出目前登入帳號那間店的員工（052）。 */
     @GetMapping
     List<StaffOption> list() {
-        return pos.rows("SELECT staff_id, name, level FROM staff_account WHERE active = TRUE AND level <> 'POS' AND store_id = ? ORDER BY staff_id",
+        return pos.rows("SELECT staff_id, name, level FROM staff_account WHERE active = TRUE AND level NOT IN ('POS', 'POS_BACK') AND store_id = ? ORDER BY staff_id",
                 stores.id())
             .stream()
             .map(r -> new StaffOption(PosRepository.number(r, "staff_id"), (String) r.get("name"), (String) r.get("level")))

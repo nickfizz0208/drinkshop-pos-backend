@@ -2,11 +2,13 @@ package com.example.drinkshop.entity;
 
 import java.util.Optional;
 
-// 員工等級：和資料庫 staff_account.level 的 ENUM 值一樣，由低到高排列。POS 是門市 POS 機的共用帳號
+// 員工等級：和資料庫 staff_account.level 的 ENUM 值一樣，由低到高排列。
+// POS 是門市 POS 前台共用帳號（點餐、訂單、售完）；POS_BACK 是後台共用帳號（打卡、備料、售完、外送點餐）（066）
 public enum StaffLevel {
     TRAINEE("新進店員"),
     STAFF("正式店員"),
-    POS("門市 POS"),
+    POS("門市 POS 前台"),
+    POS_BACK("門市 POS 後台"),
     MANAGER("店長"),
     HQ("總部");
 

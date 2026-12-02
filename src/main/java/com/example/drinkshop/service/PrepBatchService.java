@@ -79,9 +79,9 @@ public class PrepBatchService {
 
     /** POS 機登記：要選人，只能選在職員工（POS 共用帳號不是真人）；個人帳號登記：記成自己。 */
     private long who(long store, Long picked, Staff current, String missing) {
-        if (!"POS".equals(current.level())) return current.id();
+        if (!ShiftStaffService.isPos(current)) return current.id();
         if (picked == null) throw ApiException.bad(missing);
-        if (repo.rows("SELECT staff_id FROM staff_account WHERE staff_id = ? AND store_id = ? AND active = TRUE AND level <> 'POS'", picked, store).isEmpty())
+        if (repo.rows("SELECT staff_id FROM staff_account WHERE staff_id = ? AND store_id = ? AND active = TRUE AND level NOT IN ('POS', 'POS_BACK')", picked, store).isEmpty())
             throw ApiException.bad("要選在職員工");
         return picked;
     }

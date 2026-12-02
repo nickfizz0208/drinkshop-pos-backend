@@ -51,7 +51,9 @@ class ShiftStaffApiTest {
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'s_manager',?,'測試店長','MANAGER',TRUE)", passwords.encode(PASSWORD));
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'s_left',?,'離職員工','STAFF',FALSE)", passwords.encode(PASSWORD));
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,13,'s_other',?,'其他員工','STAFF',TRUE)", passwords.encode(PASSWORD));
-        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,14,'s_pos',?,'門市 POS','POS',TRUE)", passwords.encode(PASSWORD));
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,14,'s_pos',?,'門市 POS 後台','POS_BACK',TRUE)", passwords.encode(PASSWORD));
+        // 066：打卡在 POS 後台；POS 前台不能打卡
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,15,'s_front',?,'門市 POS 前台','POS',TRUE)", passwords.encode(PASSWORD));
     }
 
     private void openToday() {
@@ -136,7 +138,7 @@ class ShiftStaffApiTest {
     @Test
     void clockIsPosOnlyAndRecordsAreForPersonalAccounts() throws Exception {
         openToday();
-        for (String user : java.util.List.of("s_staff", "s_manager")) {
+        for (String user : java.util.List.of("s_staff", "s_manager", "s_front")) {
             mvc.perform(post("/api/shift-staff/clock-in").with(login(user, PASSWORD))
                     .contentType(MediaType.APPLICATION_JSON).content("{\"staffId\":10}"))
                     .andExpect(status().isForbidden());

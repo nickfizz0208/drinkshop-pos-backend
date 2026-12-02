@@ -128,7 +128,7 @@ public class DailyShiftController {
     private Long requirePerson(long storeId, Long staffId, String action) {
         if (staffId == null) throw ApiException.bad("請選擇" + action + "人員");
         var person = posRepository.rows("SELECT level, active FROM staff_account WHERE staff_id=? AND store_id=?", staffId, storeId);
-        if (person.isEmpty() || !isTrue(person.get(0).get("active")) || "POS".equals(person.get(0).get("level")))
+        if (person.isEmpty() || !isTrue(person.get(0).get("active")) || String.valueOf(person.get(0).get("level")).startsWith("POS"))
             throw ApiException.bad(action + "人員必須是在職員工");
         return staffId;
     }

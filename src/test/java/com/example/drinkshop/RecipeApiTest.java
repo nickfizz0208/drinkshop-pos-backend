@@ -108,11 +108,11 @@ class RecipeApiTest {
             .andExpect(jsonPath("$.recipeStatus").value("OK"));
     }
 
+    // 066：POS 前台只留點餐、訂單、售完，不看配方頁；訂單管理的「看配方」照樣讀得到單一飲品
     @Test
-    void posAccountCanReadRecipes() throws Exception {
-        mvc.perform(get("/api/recipes").with(login("r_pos",PASSWORD)))
-            .andExpect(status().isOk()).andExpect(jsonPath("$[*].name", hasItem("珍珠奶茶")));
-        mvc.perform(get("/api/recipes/categories").with(login("r_pos",PASSWORD))).andExpect(status().isOk());
+    void posAccountOnlyReadsSingleRecipeFromOrders() throws Exception {
+        mvc.perform(get("/api/recipes").with(login("r_pos",PASSWORD))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/recipes/categories").with(login("r_pos",PASSWORD))).andExpect(status().isForbidden());
         mvc.perform(get("/api/recipes/4").with(login("r_pos",PASSWORD)))
             .andExpect(status().isOk()).andExpect(jsonPath("$.materials[0].name").value("紅茶包"));
     }

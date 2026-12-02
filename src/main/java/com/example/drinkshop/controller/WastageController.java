@@ -115,7 +115,7 @@ public class WastageController {
         Staff staff = posRepository.staff(principal.getName())
                 .filter(Staff::active)
                 .orElseThrow(() -> ApiException.unauthorized("員工帳號已停用"));
-        if (java.util.Set.of("MANAGER", "HQ", "POS").contains(staff.level())) {
+        if (java.util.Set.of("MANAGER", "HQ", "POS", "POS_BACK").contains(staff.level())) {
             return null;
         }
         return staff.id();

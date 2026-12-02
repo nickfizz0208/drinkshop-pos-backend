@@ -48,7 +48,8 @@ class PrepBatchApiTest {
         }
         jdbc.execute("DROP ALL OBJECTS");
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"),new ClassPathResource("data-h2.sql")).execute(dataSource);
-        addStaff(30,"p_pos","門市 POS","POS");
+        addStaff(30,"p_pos","門市 POS 後台","POS_BACK");   // 066：備料在 POS 後台登記
+        addStaff(39,"p_front","門市 POS 前台","POS");
         addStaff(31,"p_staff","店員小華","STAFF");
         addStaff(32,"p_manager","店長","MANAGER");
         addStaff(33,"p_hq","總部","HQ");
@@ -125,6 +126,7 @@ class PrepBatchApiTest {
     @Test
     void rejectsBadInputAndHq() throws Exception {
         create("p_pos","{\"prepId\":1,\"qty\":4}").andExpect(status().isBadRequest());                  // POS 沒選人
+        create("p_front","{\"prepId\":1,\"qty\":4,\"madeBy\":31}").andExpect(status().isForbidden());  // POS 前台不能登記備料
         create("p_pos","{\"prepId\":1,\"qty\":4,\"madeBy\":30}").andExpect(status().isBadRequest());     // 選了 POS 帳號
         create("p_staff","{\"prepId\":1,\"qty\":0}").andExpect(status().isBadRequest());                 // 份數 0
         create("p_staff","{\"prepId\":1,\"qty\":1.234}").andExpect(status().isBadRequest());             // 三位小數

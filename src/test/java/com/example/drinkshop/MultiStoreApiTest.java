@@ -65,6 +65,9 @@ class MultiStoreApiTest {
         addStaff(51,2L,"ts_manager","測試店長","MANAGER");
         addStaff(52,2L,"ts_staff","測試店員","STAFF");
         addStaff(60,null,"hq","總部","HQ");
+        // 066：打卡、備料在 POS 後台
+        addStaff(43,1L,"qz_back","前鎮 POS 後台","POS_BACK");
+        addStaff(53,2L,"ts_back","測試 POS 後台","POS_BACK");
     }
     private void addStaff(long id,Long store,String username,String name,String level) {
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (?,?,?,?,?,?,TRUE)",
@@ -208,11 +211,11 @@ class MultiStoreApiTest {
         as("ts_pos",get("/api/staff")).andExpect(jsonPath("$[*].staffId",containsInAnyOrder(51,52)));
         openTestStore();
         // 測試店的 POS 不能幫前鎮店員工打卡
-        send("ts_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":42}").andExpect(status().isBadRequest());
-        send("ts_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":52}").andExpect(status().isCreated());
-        send("qz_pos",post("/api/shift-staff/clock-in"),"{\"staffId\":42}").andExpect(status().isCreated());
-        as("ts_pos",get("/api/shift-staff/on-duty")).andExpect(jsonPath("$[*].staffId",contains(52)));
-        as("qz_pos",get("/api/shift-staff/on-duty")).andExpect(jsonPath("$[*].staffId",contains(42)));
+        send("ts_back",post("/api/shift-staff/clock-in"),"{\"staffId\":42}").andExpect(status().isBadRequest());
+        send("ts_back",post("/api/shift-staff/clock-in"),"{\"staffId\":52}").andExpect(status().isCreated());
+        send("qz_back",post("/api/shift-staff/clock-in"),"{\"staffId\":42}").andExpect(status().isCreated());
+        as("ts_back",get("/api/shift-staff/on-duty")).andExpect(jsonPath("$[*].staffId",contains(52)));
+        as("qz_back",get("/api/shift-staff/on-duty")).andExpect(jsonPath("$[*].staffId",contains(42)));
         // 店長只看得到、改得到自己店的打卡紀錄
         long qzRecord=jdbc.queryForObject("SELECT shift_staff_id FROM shift_staff WHERE staff_id=42",Long.class);
         as("ts_manager",delete("/api/shift-staff/"+qzRecord)).andExpect(status().isNotFound());

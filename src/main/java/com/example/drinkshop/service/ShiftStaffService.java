@@ -188,7 +188,8 @@ public class ShiftStaffService {
 
     /** 門市 POS 機的共用帳號。 */
     public static boolean isPos(Staff staff) {
-        return "POS".equals(staff.level());
+        // 前台、後台都是共用帳號（066）
+        return "POS".equals(staff.level()) || "POS_BACK".equals(staff.level());
     }
 
     public Staff actor(String username) {
