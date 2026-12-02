@@ -20,8 +20,10 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 /**
- * 原料盤點：保留盤點時的帳面及差異，店長送出或確認後才更新帳面庫存。
- * 點餐、取消、報廢都不扣帳面，帳面只由盤點（與手動校正）決定。
+ * 原料盤點：保留盤點時的帳面及差異，店長送出或確認後才校正帳面庫存。
+ * 即時帳面（068）：取料扣、取料作廢加回、進貨收貨加、盤點校正（點餐、取消、報廢不動帳面）；每次變動都記在 inventory_movement。
+ * 店長送出＝帳面直接改成實點；員工送出要店長審核，審核時只補「實點－盤點當時帳面」的差額，
+ * 盤點之後才發生的取料、收貨不會被蓋掉。
  * 資料表（017）：inventory_count 是表頭（一次盤點一列），inventory_count_line 是明細（每項原料一列）。
  * 盤點類型（018）：inventory_count_type 決定輸入方式與要盤哪些原料；表頭另存當時的類型名稱與輸入方式。
  * 同一次送出的所有原料在同一筆交易；任何一項失敗就整批不記錄。
@@ -42,12 +44,13 @@ public class InventoryCountService {
     private final boolean enabled;
     private final CurrentStore stores;
     private final StoreStockRepository stock;
+    private final InventoryLedger ledger;
 
     public InventoryCountService(PosRepository repo, InventoryRepository inventories, Clock clock,
                                  @Value("${pos.inventory-count.enabled:false}") boolean enabled,
-                                 CurrentStore stores, StoreStockRepository stock) {
+                                 CurrentStore stores, StoreStockRepository stock, InventoryLedger ledger) {
         this.repo = repo; this.inventories = inventories; this.clock = clock; this.enabled = enabled;
-        this.stores = stores; this.stock = stock;
+        this.stores = stores; this.stock = stock; this.ledger = ledger;
     }
 
     public List<Row> submit(Submit request, long staffId) {
@@ -74,6 +77,8 @@ public class InventoryCountService {
             var m = materials.get(line.inventoryId());
             if (m == null) throw ApiException.missing("查無原料編號 " + line.inventoryId());
             String name = m.get("name").toString();
+            // 封存的原料門市看不到，也不能盤
+            if (!PosRepository.flag(m, "on_sale")) throw ApiException.bad("「" + name + "」已封存，不能盤點");
             // 盤點一律整數：數包裝或數得出的個數，開封、用到一半的不算（95.00 視為 95）
             if (line.countedQty().stripTrailingZeros().scale() > 0)
                 throw ApiException.bad("「" + name + "」實點數量只能填整數（開封、用到一半的不算）");
@@ -115,7 +120,7 @@ public class InventoryCountService {
             // 盤點後：最新一次盤點寫回這間店的 reported_* 欄位
             stock.setReported(store, line.inventoryId(), counted, staffId, now);
             // 只有店長送出才直接更新帳面；員工送出時保留原帳面，待店長審核確認後才更新
-            if (isManager) stock.setBookQty(store, line.inventoryId(), counted);
+            if (isManager) ledger.set(store, line.inventoryId(), counted, InventoryLedger.Type.COUNT, countId, staffId, "盤點（店長送出）");
         }
         return rowsOf("WHERE c.request_id=?", requestId);
     }
@@ -210,12 +215,12 @@ public class InventoryCountService {
             all ? List.of() : itemIds, timestamp(r.get("updated_at")), (String) r.get("staff_name"), r.get("store_id") == null);
     }
 
-    /** 盤點頁的原料清單（含物料分類與是否允許小數）。 */
+    /** 盤點頁的原料清單（含物料分類與是否允許小數）；封存的不列。 */
     @Transactional(readOnly = true)
     public List<Item> items() {
         var out = new ArrayList<Item>();
         for (var r : repo.rows("SELECT i.*, COALESCE(si.book_qty, 0) AS store_book_qty, COALESCE(si.safety_stock, 0) AS store_safety_stock"
-                + " FROM inventory i" + StoreStockRepository.JOIN + "ORDER BY i.inventory_id", stores.id()))
+                + " FROM inventory i" + StoreStockRepository.JOIN + "WHERE i.on_sale = TRUE ORDER BY i.inventory_id", stores.id()))
             out.add(new Item(PosRepository.number(r, "inventory_id"), r.get("name").toString(), r.get("base_unit").toString(),
                 (String) r.get("pack_unit"), decimal(r, "per_pack"), decimal(r, "store_book_qty"), decimal(r, "store_safety_stock"),
                 decimal(r, "unit_cost"),
@@ -224,7 +229,7 @@ public class InventoryCountService {
         return out;
     }
 
-    /** 店長審核確認盤點紀錄：將實點數量更新為帳面數量 (book_qty)。 */
+    /** 店長審核確認盤點紀錄：帳面補上「實點－盤點當時帳面」的差額（盤點之後的取料、收貨照樣算）。 */
     public Map<String, Object> approveCount(long countId, Staff staff) {
         requireEnabled();
         if (!"MANAGER".equals(staff.level())) {
@@ -253,24 +258,24 @@ public class InventoryCountService {
         for (var line : lines) {
             long invId = PosRepository.number(line, "inventory_id");
             String name = Objects.toString(repo.one("SELECT name FROM inventory WHERE inventory_id=?", invId).get("name"), "原料");
-            // 送出盤點和手動校正也會鎖這間店的原料。在鎖內核對最新盤點和帳面快照。
-            var current = stock.lock(store, invId);
+            // 送出盤點和帳面異動也會鎖這間店的原料。在鎖內核對這筆是不是最新一次盤點。
+            stock.lock(store, invId);
             var latest = repo.one("""
                     SELECT c.count_id FROM inventory_count_line l
                     JOIN inventory_count c ON c.count_id=l.count_id
                     WHERE l.inventory_id=? AND c.store_id=?
                     ORDER BY c.counted_at DESC, c.count_id DESC LIMIT 1
                     """, invId, store);
-            if (PosRepository.number(latest, "count_id") != countId
-                    || current.bookQty().compareTo(decimal(line, "book_qty")) != 0) {
-                throw ApiException.conflict("「" + name + "」已有較新的盤點或帳面異動，請核對最新紀錄");
+            if (PosRepository.number(latest, "count_id") != countId) {
+                throw ApiException.conflict("「" + name + "」已有較新的盤點，請核對最新紀錄");
             }
-            stock.setBookQty(store, invId, decimal(line, "counted_qty"));
+            BigDecimal diff = decimal(line, "counted_qty").subtract(decimal(line, "book_qty"));
+            ledger.adjust(store, invId, diff, InventoryLedger.Type.COUNT, countId, staff.id(), "盤點（店長審核）");
         }
         repo.update("UPDATE inventory_count SET note=? WHERE count_id=?",
                 note.substring(0, note.length() - PENDING.length()) + APPROVED, countId);
 
-        return Map.of("success", true, "message", "店長已審核確認，帳面庫存已依盤點實點數量完成更新");
+        return Map.of("success", true, "message", "店長已審核確認，帳面庫存已依盤點差異完成校正");
     }
 
     @Transactional(readOnly = true)

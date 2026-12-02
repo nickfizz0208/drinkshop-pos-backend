@@ -159,16 +159,17 @@ public class ConsumptionController {
             SELECT (100000 + p.prep_id) AS inventory_id, p.name AS name, '份' AS base_unit,
                    0.00 AS book_qty, 0.00 AS safety_stock, COALESCE(p.category, '半成品') AS category
             FROM prep_item p
+            WHERE p.on_sale = TRUE
             UNION ALL
             SELECT i.inventory_id AS inventory_id, i.name AS name, COALESCE(i.base_unit, '份') AS base_unit,
                    COALESCE(si.book_qty, 0.00) AS book_qty, COALESCE(si.safety_stock, 0.00) AS safety_stock,
                    COALESCE(i.category, '未分類') AS category
             FROM inventory i
             LEFT JOIN store_inventory si ON si.inventory_id = i.inventory_id AND si.store_id = {S}
-            WHERE EXISTS (SELECT 1 FROM product_recipe pr WHERE pr.inventory_id = i.inventory_id)
+            WHERE i.on_sale = TRUE AND (EXISTS (SELECT 1 FROM product_recipe pr WHERE pr.inventory_id = i.inventory_id)
                OR EXISTS (SELECT 1 FROM topping t WHERE t.inventory_id = i.inventory_id)
                OR EXISTS (SELECT 1 FROM prep_item_ingredient g WHERE g.inventory_id = i.inventory_id)
-               OR i.name LIKE '%紙杯%'
+               OR i.name LIKE '%紙杯%')
             ORDER BY inventory_id
         """.replace("{S}", store));
 
@@ -194,6 +195,7 @@ public class ConsumptionController {
                    COALESCE(i.category, '未分類') AS category
             FROM inventory i
             LEFT JOIN store_inventory si ON si.inventory_id = i.inventory_id AND si.store_id = {S}
+            WHERE i.on_sale = TRUE
             ORDER BY i.inventory_id
         """.replace("{S}", store));
 

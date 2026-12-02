@@ -66,6 +66,8 @@ class MemberApiTest {
         new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"),new ClassPathResource("data-h2.sql")).execute(dataSource);
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,10,'test_staff',?,'門市 POS','POS',TRUE)",passwords.encode(PASSWORD));
         jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,11,'test_manager',?,'測試店長','MANAGER',TRUE)",passwords.encode(PASSWORD));
+        // 066：外送單由 POS 後台接
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,12,'test_back',?,'門市 POS 後台','POS_BACK',TRUE)",passwords.encode(PASSWORD));
     }
 
     private ResultActions as(String user,MockHttpServletRequestBuilder request) throws Exception {
@@ -251,7 +253,10 @@ class MemberApiTest {
         var item = new Item(1L, Size.M, TempIce.LESS, Sugar.S5, 1, List.of(), null);
         var request = new Create(UUID.randomUUID(), Source.PHONE_DELIVERY, Payment.LINE_PAY,
             "0900000001", null, new BigDecimal("1200"), null, "這張單的配送地址", null, List.of(item));
-        var created = read(as("test_staff", post("/api/orders").contentType("application/json")
+        // POS 前台不能接外送
+        as("test_staff", post("/api/orders").contentType("application/json")
+            .content(json.writeValueAsBytes(request))).andExpect(status().isBadRequest());
+        var created = read(as("test_back", post("/api/orders").contentType("application/json")
             .content(json.writeValueAsBytes(request))).andExpect(status().isOk()));
         long id = created.get("order_id").asLong();
         jdbc.update("UPDATE member SET address='後來修改的地址' WHERE phone='0900000001'");

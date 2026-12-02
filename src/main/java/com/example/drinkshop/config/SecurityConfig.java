@@ -143,6 +143,12 @@ public class SecurityConfig {
                         // 總部分店管理（055）：只限 HQ
                         .requestMatchers("/api/hq-stores", "/api/hq-stores/**")
                         .hasRole("HQ")
+                        // 取料登記（067）：POS 後台、店長
+                        .requestMatchers("/api/material-withdrawals", "/api/material-withdrawals/**").hasAnyRole("POS_BACK", "MANAGER")
+                        // 帳面異動紀錄（068）：店長看自己店的
+                        .requestMatchers("/api/inventory-movements", "/api/inventory-movements/**").hasRole("MANAGER")
+                        // 倉庫・庫存總覽（068）：只限店長
+                        .requestMatchers("/api/warehouse", "/api/warehouse/**").hasRole("MANAGER")
                         // 進貨申請（065）：店長申請、取消、收貨；總部核准、退回、出貨、看紀錄
                         .requestMatchers("/api/purchase-requests", "/api/purchase-requests/**").hasRole("MANAGER")
                         .requestMatchers("/api/hq-purchase-requests", "/api/hq-purchase-requests/**").hasRole("HQ")

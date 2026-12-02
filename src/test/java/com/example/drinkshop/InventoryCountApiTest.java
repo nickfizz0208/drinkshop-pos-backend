@@ -127,13 +127,15 @@ class InventoryCountApiTest {
     }
 
     @Test
-    void manualBookAdjustmentRejectsTheWholePendingCount() throws Exception {
+    void approvingAppliesOnlyTheCountDifferenceSoLaterMovementsAreKept() throws Exception {
         long pending = count("c_staff", "{\"inventoryId\":1,\"countedQty\":33},{\"inventoryId\":5,\"countedQty\":50}", "兩項");
+        // 盤點之後才發生的帳面變動（例如取料 20）：審核只補「實點－盤點當時帳面」的差額，不會蓋掉
         jdbc.update("UPDATE store_inventory SET book_qty=80 WHERE store_id=1 AND inventory_id=5");
-        approve("c_manager", pending).andExpect(status().isConflict());
-        assertBookQty(1, "100");
-        assertBookQty(5, "80");
-        assertEquals("兩項 [待店長審核]", jdbc.queryForObject("SELECT note FROM inventory_count WHERE count_id=?", String.class, pending));
+        approve("c_manager", pending).andExpect(status().isOk());
+        assertBookQty(1, "33");
+        assertBookQty(5, "30");
+        assertEquals("兩項 [店長已確認]", jdbc.queryForObject("SELECT note FROM inventory_count WHERE count_id=?", String.class, pending));
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_movement WHERE movement_type='COUNT' AND ref_id=?", Integer.class, pending));
     }
 
     @Test
@@ -162,6 +164,19 @@ class InventoryCountApiTest {
     private void assertBookQty(long inventoryId, String expectedQty) {
         assertEquals(0, new BigDecimal(expectedQty).compareTo(jdbc.queryForObject(
                 "SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=?", BigDecimal.class, inventoryId)));
+    }
+
+    @Test
+    void archivedMaterialsAreHiddenFromStoresAndCannotBeCounted() throws Exception {
+        jdbc.update("UPDATE inventory SET on_sale=FALSE, show_in_sale=FALSE WHERE inventory_id=1");
+        mvc.perform(get("/api/inventory-counts/items").with(login("c_manager", PASSWORD)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.inventoryId == 1)]").isEmpty());
+        mvc.perform(get("/api/inventories").with(login("c_manager", PASSWORD)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.inventoryId == 1)]").isEmpty());
+        mvc.perform(get("/api/warehouse/stock").with(login("c_manager", PASSWORD)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.inventoryId == 1)]").isEmpty());
+        submit("c_staff", "{\"requestId\":\"" + UUID.randomUUID() + "\",\"typeId\":1,\"lines\":[{\"inventoryId\":1,\"countedQty\":5}]}")
+                .andExpect(status().isBadRequest());
     }
 
     @Test

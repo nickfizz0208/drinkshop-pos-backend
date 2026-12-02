@@ -24,5 +24,9 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
     // 依完整名稱精確查詢原料
     Optional<Inventory> findByName(String name);
 
+    /** 總部使用中的原料（封存的不列；門市端只看得到這些）。 */
+    @Query(value = "SELECT * FROM inventory WHERE on_sale = TRUE ORDER BY inventory_id", nativeQuery = true)
+    List<Inventory> findActive();
+
 
 }

@@ -21,7 +21,7 @@ import java.util.*;
  * 流程：店長申請（PENDING）→ 總部核准（APPROVED，可改每項核准數）或退回（REJECTED）→ 總部出貨（SHIPPED）
  *       → 店長確認收貨（RECEIVED，記下每項實收數）。店長在總部處理前可以取消（CANCELLED）。
  * 每一步都先鎖住表頭、檢查目前狀態，兩個人同時按也只會成功一次。
- * 收貨不改帳面庫存：帳面照舊只由盤點決定，這裡只留紀錄（使用者決定）。
+ * 即時帳面（068）：店長確認收貨時，照每項實收數加進這間店的帳面（並記帳面異動）。
  * 分店：店長只看、只改自己店的；總部看全部，可以篩選分店。
  */
 @Service
@@ -34,9 +34,10 @@ public class PurchaseService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final CurrentStore stores;
+    private final InventoryLedger ledger;
 
-    public PurchaseService(JdbcTemplate jdbc, Clock clock, CurrentStore stores) {
-        this.jdbc = jdbc; this.clock = clock; this.stores = stores;
+    public PurchaseService(JdbcTemplate jdbc, Clock clock, CurrentStore stores, InventoryLedger ledger) {
+        this.jdbc = jdbc; this.clock = clock; this.stores = stores; this.ledger = ledger;
     }
 
     // ---------- 共用 ----------
@@ -95,7 +96,7 @@ public class PurchaseService {
         return one(id);
     }
 
-    /** 店長確認收貨（SHIPPED → RECEIVED）：每項實收數，沒給的照核准數；只留紀錄，不改帳面。 */
+    /** 店長確認收貨（SHIPPED → RECEIVED）：每項實收數，沒給的照核准數；實收數加進帳面。 */
     @Transactional
     public Request receive(long id, Receive req, Staff manager) {
         long store = requireManagerStore(manager);
@@ -103,14 +104,20 @@ public class PurchaseService {
         var given = new HashMap<Long, BigDecimal>();
         if (req.lines() != null) for (var line : req.lines())
             if (given.put(line.lineId(), line.receivedQty()) != null) throw ApiException.bad("同一項只能填一次");
-        var lines = jdbc.queryForList("SELECT line_id, approved_qty FROM purchase_request_line WHERE request_id = ?", id);
+        // 照原料編號順序處理：加帳面時依序鎖，避免死結
+        var lines = jdbc.queryForList("SELECT line_id, inventory_id, approved_qty FROM purchase_request_line WHERE request_id = ? ORDER BY inventory_id, line_id", id);
         var lineIds = new HashSet<Long>();
         for (var row : lines) lineIds.add(((Number) row.get("line_id")).longValue());
         for (long lineId : given.keySet()) if (!lineIds.contains(lineId)) throw ApiException.bad("這張申請單沒有這一項：" + lineId);
         for (var row : lines) {
             long lineId = ((Number) row.get("line_id")).longValue();
             BigDecimal qty = given.getOrDefault(lineId, (BigDecimal) row.get("approved_qty"));
-            jdbc.update("UPDATE purchase_request_line SET received_qty = ? WHERE line_id = ?", qty == null ? BigDecimal.ZERO : qty, lineId);
+            if (qty == null) qty = BigDecimal.ZERO;
+            jdbc.update("UPDATE purchase_request_line SET received_qty = ? WHERE line_id = ?", qty, lineId);
+            // 即時帳面（068）：照實收數加進這間店的帳面
+            if (qty.signum() > 0)
+                ledger.adjust(store, ((Number) row.get("inventory_id")).longValue(), qty, InventoryLedger.Type.PURCHASE_RECEIVE,
+                        id, manager.id(), "進貨收貨 #" + id);
         }
         jdbc.update("UPDATE purchase_request SET status = 'RECEIVED', received_by = ?, received_at = ?, receive_note = ? WHERE request_id = ?",
                 manager.id(), Timestamp.valueOf(now()), blank(req.note()), id);

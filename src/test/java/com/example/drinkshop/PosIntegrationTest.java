@@ -602,7 +602,12 @@ class PosIntegrationTest {
         mvc.perform(post("/api/orders").with(login("test_staff",PASSWORD)).contentType("application/json")
             .content(json.writeValueAsBytes(invalid))).andExpect(status().isBadRequest());
         assertEquals(4,countOrders());
-        var valid=new Create(UUID.randomUUID(),Source.UBER_EATS,Payment.LINE_PAY,null,null,null,null,null,null,base.items());
-        assertEquals("UBER_EATS",create(valid).get("source").asText());
+        // 066：POS 前台只接外帶；Uber Eats、預約、外送都不能在前台接
+        for (Source other : List.of(Source.UBER_EATS, Source.DINE_IN, Source.PHONE_DELIVERY)) {
+            var wrong=new Create(UUID.randomUUID(),other,Payment.LINE_PAY,null,null,null,null,null,null,base.items());
+            mvc.perform(post("/api/orders").with(login("test_staff",PASSWORD)).contentType("application/json")
+                .content(json.writeValueAsBytes(wrong))).andExpect(status().isBadRequest());
+        }
+        assertEquals(4,countOrders());
     }
 }

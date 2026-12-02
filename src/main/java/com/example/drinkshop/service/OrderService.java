@@ -44,6 +44,17 @@ public class OrderService {
     private record Priced(Item item,Map<String,Object> product,List<Map<String,Object>> toppings,List<Map<String,Object>> options,BigDecimal price) {}
 
     // 操作人從已驗證的登入帳號取得，不能讓前端自行指定員工 ID。
+    /**
+     * 前台、後台各接各的單（066）：POS 前台只接外帶（TAKE_OUT）；POS 後台只接預約（DINE_IN，畫面上叫「預約」）和外送（PHONE_DELIVERY）。
+     * 其他帳號本來就不能建單（SecurityConfig 擋）。
+     */
+    static void requireSourceAllowed(Staff staff,OrderRequests.Source source) {
+        if ("POS".equals(staff.level()) && source!=OrderRequests.Source.TAKE_OUT)
+            throw ApiException.bad("POS 前台只能接外帶，預約、外送請到 POS 後台");
+        if ("POS_BACK".equals(staff.level()) && source!=OrderRequests.Source.DINE_IN && source!=OrderRequests.Source.PHONE_DELIVERY)
+            throw ApiException.bad("POS 後台只能接預約、外送，外帶請到 POS 前台");
+    }
+
     public Staff actor(String username) {
         return repo.staff(username).filter(Staff::active)
             .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED,"員工帳號已停用"));
@@ -54,6 +65,7 @@ public class OrderService {
     public Map<String,Object> create(Create request,String username) {
         Staff staff=actor(username);
         var store=stores.of(staff);
+        requireSourceAllowed(staff,request.source());
         // 同一次送單重試沿用 requestId；若先前已成功，回傳原單，避免多建單、多扣料。訂單編號＝分店代碼-requestId（052）
         String orderNo=store.code()+"-"+request.requestId();
         String hash=hashRequest(request);

@@ -106,7 +106,7 @@ public class ChecklistService {
         var item = findItem(request.itemId());
         if (!item.isActive()) throw ApiException.conflict("此工作項目已停用");
         shiftStaff.requireActiveStaff(staffId);
-        if (!shiftStaff.isOnDuty(staffId)) throw ApiException.conflict("目前不在班，請先在 POS 機打卡上班");
+        if (!shiftStaff.isOnDuty(staffId)) throw ApiException.conflict("目前不在班，請先打卡上班");
         var now = LocalDateTime.now(clock);
         var record = new ChecklistRecord(stores.id(), item.getId(), staffId,
             period(item.getFrequency(), now.toLocalDate()), now);

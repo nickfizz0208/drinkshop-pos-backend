@@ -70,9 +70,9 @@ public class ShiftStaffService {
         requirePin(staffId, pin);
         var date = today();
         var shift = pos.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", store, date);
-        if (shift.isEmpty()) throw ApiException.conflict("今天還沒開班，不能打卡上班");
+        if (shift.isEmpty()) throw ApiException.conflict("無法打卡：尚未開始營業");
         if (!"OPEN".equals(shift.getFirst().get("status")))
-            throw ApiException.conflict("今天已經關班，不能打卡上班");
+            throw ApiException.conflict("無法打卡：本日已經結束營業");
         if (shiftStaff.findFirstByStaffIdAndBusinessDateGreaterThanEqualAndClockOutAtIsNullAndClockOutSourceIsNullOrderByClockInAtDesc(staffId, today().minusDays(1)).isPresent())
             throw ApiException.conflict("這位員工已經在班，請先打卡下班");
         return toResponse(shiftStaff.saveAndFlush(new ShiftStaff(store, date, staffId, LocalDateTime.now(clock))));

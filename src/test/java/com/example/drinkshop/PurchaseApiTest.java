@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// 進貨申請（065）：店長申請 → 總部核准（可改數量）／退回 → 出貨 → 店長收貨；收貨不改帳面；各店分開。
+// 進貨申請（065）：店長申請 → 總部核准（可改數量）／退回 → 出貨 → 店長收貨；收貨照實收數加帳面（068）；各店分開。
 @SpringBootTest(properties={
     "spring.config.import=", "pos.demo.enabled=false",
     "spring.datasource.url=jdbc:h2:mem:purchase;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
@@ -63,6 +63,7 @@ class PurchaseApiTest {
     @Test
     void fullFlowWithApprovedQtyChangeAndReceiveDoesNotTouchBook() throws Exception {
         BigDecimal bookBefore=jdbc.queryForObject("SELECT COALESCE(MAX(book_qty),0) FROM store_inventory WHERE store_id=1 AND inventory_id=3",BigDecimal.class);
+        BigDecimal milkBefore=jdbc.queryForObject("SELECT COALESCE(MAX(book_qty),0) FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class);
         long id=create("p_mgr","{\"note\":\"週末備貨\",\"lines\":[{\"inventoryId\":3,\"qty\":40},{\"inventoryId\":1,\"qty\":100}]}");
         as("p_mgr",get("/api/purchase-requests"))
             .andExpect(jsonPath("$[0].status").value("PENDING"))
@@ -93,8 +94,10 @@ class PurchaseApiTest {
             .andExpect(jsonPath("$.receiveNote").value("少兩包"))
             .andExpect(jsonPath("$.lines[?(@.inventoryId==3)].receivedQty").value(18.0))
             .andExpect(jsonPath("$.lines[?(@.inventoryId==1)].receivedQty").value(100.0));
-        // 帳面不變（只靠盤點）
-        assertEquals(0,bookBefore.compareTo(jdbc.queryForObject("SELECT COALESCE(MAX(book_qty),0) FROM store_inventory WHERE store_id=1 AND inventory_id=3",BigDecimal.class)));
+        // 即時帳面：照實收數加
+        assertEquals(0,bookBefore.add(new BigDecimal("18")).compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=3",BigDecimal.class)));
+        assertEquals(0,milkBefore.add(new BigDecimal("100")).compareTo(jdbc.queryForObject("SELECT book_qty FROM store_inventory WHERE store_id=1 AND inventory_id=1",BigDecimal.class)));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_movement WHERE movement_type='PURCHASE_RECEIVE' AND ref_id=?",Integer.class,id));
         as("p_hq",get("/api/hq-purchase-requests/counts")).andExpect(jsonPath("$.pending").value(0)).andExpect(jsonPath("$.shipped").value(0));
     }
 

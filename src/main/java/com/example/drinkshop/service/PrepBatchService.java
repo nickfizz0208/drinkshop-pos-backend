@@ -28,7 +28,8 @@ public class PrepBatchService {
 
     @Transactional(readOnly = true)
     public List<PrepOption> preps() {
-        return repo.rows("SELECT prep_id, name, category FROM prep_item ORDER BY category, prep_id").stream()
+        // 封存的半成品不列（門市看不到）；當天紀錄照樣顯示
+        return repo.rows("SELECT prep_id, name, category FROM prep_item WHERE on_sale = TRUE ORDER BY category, prep_id").stream()
             .map(r -> new PrepOption(PosRepository.number(r, "prep_id"), (String) r.get("name"), (String) r.get("category")))
             .toList();
     }

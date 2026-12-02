@@ -537,7 +537,7 @@ CREATE TABLE inventory_count_line (
   PRIMARY KEY (count_id, inventory_id),
   CONSTRAINT fk_count_line_count FOREIGN KEY (count_id) REFERENCES inventory_count(count_id),
   CONSTRAINT fk_count_line_inventory FOREIGN KEY (inventory_id) REFERENCES inventory(inventory_id),
-  CONSTRAINT chk_count_line_qty CHECK (counted_qty >= 0 AND book_qty >= 0),
+  CONSTRAINT chk_count_line_counted CHECK (counted_qty >= 0),
   CONSTRAINT chk_count_line_diff CHECK (diff_qty = counted_qty - book_qty),
   CONSTRAINT chk_count_line_cost CHECK (unit_cost IS NULL OR unit_cost >= 0)
 );
@@ -596,7 +596,7 @@ CREATE TABLE store_inventory (
   CONSTRAINT fk_store_inventory_store FOREIGN KEY (store_id) REFERENCES store(store_id),
   CONSTRAINT fk_store_inventory_inventory FOREIGN KEY (inventory_id) REFERENCES inventory(inventory_id),
   CONSTRAINT fk_store_inventory_reported_by FOREIGN KEY (reported_by) REFERENCES staff_account(staff_id),
-  CONSTRAINT chk_store_inventory_qty CHECK (book_qty >= 0 AND safety_stock >= 0),
+  CONSTRAINT chk_store_inventory_safety CHECK (safety_stock >= 0),
   CONSTRAINT chk_store_inventory_reported CHECK ((reported_qty IS NULL AND reported_by IS NULL AND reported_at IS NULL)
     OR (reported_qty IS NOT NULL AND reported_qty >= 0 AND reported_by IS NOT NULL AND reported_at IS NOT NULL))
 );
@@ -674,3 +674,50 @@ CREATE TABLE purchase_request_line (
   CONSTRAINT chk_purchase_line_qty CHECK (requested_qty > 0 AND (approved_qty IS NULL OR approved_qty >= 0)
     AND (received_qty IS NULL OR received_qty >= 0))
 );
+
+-- 067：取料登記
+CREATE TABLE material_withdrawal (
+  withdrawal_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  business_date DATE NOT NULL,
+  inventory_id BIGINT NOT NULL,
+  qty DECIMAL(12,2) NOT NULL,
+  taken_by BIGINT NOT NULL,
+  recorded_by BIGINT NOT NULL,
+  taken_at DATETIME(6) NOT NULL,
+  note VARCHAR(100) NULL,
+  voided_by BIGINT NULL,
+  voided_at DATETIME(6) NULL,
+  void_reason VARCHAR(100) NULL,
+  CONSTRAINT fk_withdrawal_store FOREIGN KEY (store_id) REFERENCES store (store_id),
+  CONSTRAINT fk_withdrawal_inventory FOREIGN KEY (inventory_id) REFERENCES inventory (inventory_id),
+  CONSTRAINT fk_withdrawal_taken_by FOREIGN KEY (taken_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_withdrawal_recorded_by FOREIGN KEY (recorded_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_withdrawal_voided_by FOREIGN KEY (voided_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT chk_withdrawal_qty CHECK (qty > 0),
+  CONSTRAINT chk_withdrawal_void CHECK ((voided_at IS NULL AND voided_by IS NULL AND void_reason IS NULL)
+    OR (voided_at IS NOT NULL AND voided_by IS NOT NULL AND void_reason IS NOT NULL))
+);
+CREATE INDEX idx_withdrawal_store_date ON material_withdrawal(store_id, business_date);
+
+-- 068：帳面異動紀錄
+CREATE TABLE inventory_movement (
+  movement_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  inventory_id BIGINT NOT NULL,
+  movement_type VARCHAR(20) NOT NULL,
+  qty_change DECIMAL(12,2) NOT NULL,
+  book_before DECIMAL(12,2) NOT NULL,
+  book_after DECIMAL(12,2) NOT NULL,
+  ref_id BIGINT NULL,
+  staff_id BIGINT NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  note VARCHAR(100) NULL,
+  CONSTRAINT fk_movement_store FOREIGN KEY (store_id) REFERENCES store (store_id),
+  CONSTRAINT fk_movement_inventory FOREIGN KEY (inventory_id) REFERENCES inventory (inventory_id),
+  CONSTRAINT fk_movement_staff FOREIGN KEY (staff_id) REFERENCES staff_account (staff_id),
+  CONSTRAINT chk_movement_type CHECK (movement_type IN
+    ('WITHDRAW', 'WITHDRAW_VOID', 'PURCHASE_RECEIVE', 'COUNT', 'MANUAL_SET', 'MANUAL_DEDUCT')),
+  CONSTRAINT chk_movement_math CHECK (book_after = book_before + qty_change)
+);
+CREATE INDEX idx_movement_item ON inventory_movement (store_id, inventory_id, created_at);

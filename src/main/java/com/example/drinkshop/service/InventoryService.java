@@ -30,11 +30,12 @@ public class InventoryService {
     private final Clock clock;
     private final StoreStockRepository stock;
     private final SaleStatusRepository sale;
+    private final InventoryLedger ledger;
 
     public InventoryService(InventoryRepository inventoryRepository, ToppingRepository toppingRepository, Clock clock,
-                            StoreStockRepository stock, SaleStatusRepository sale) {
+                            StoreStockRepository stock, SaleStatusRepository sale, InventoryLedger ledger) {
         this.inventoryRepository = inventoryRepository;
-        this.toppingRepository = toppingRepository; this.clock = clock; this.stock = stock; this.sale = sale;
+        this.toppingRepository = toppingRepository; this.clock = clock; this.stock = stock; this.sale = sale; this.ledger = ledger;
     }
 
     // ==========================================
@@ -51,11 +52,11 @@ public class InventoryService {
     }
 
     /**
-     * 查詢所有原料庫存清單
+     * 查詢所有原料庫存清單（門市用：封存的原料不列，只有總部的主檔頁看得到）
      */
     @Transactional(readOnly = true)
     public List<Inventory> getAllInventories(long storeId) {
-        return stock.fill(storeId, inventoryRepository.findAll());
+        return stock.fill(storeId, inventoryRepository.findActive());
     }
 
     /**
@@ -69,19 +70,18 @@ public class InventoryService {
     /**
      * 手動校正/更新原料帳面庫存數量 (bookQty)
      */
-    public Inventory updateStock(long storeId, Long inventoryId, BigDecimal quantity) {
+    public Inventory updateStock(long storeId, Long inventoryId, BigDecimal quantity, long staffId) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) < 0) {
             throw ApiException.bad("庫存數量不能為空或小於 0");
         }
-        stock.lock(storeId, inventoryId);
-        stock.setBookQty(storeId, inventoryId, quantity);
+        ledger.set(storeId, inventoryId, quantity, InventoryLedger.Type.MANUAL_SET, null, staffId, "手動校正");
         return getInventoryById(storeId, inventoryId);
     }
 
     /**
      * 原料庫存扣減（下單、製作出庫或報廢損耗使用）
      */
-    public Inventory deductStock(long storeId, Long inventoryId, BigDecimal amount) {
+    public Inventory deductStock(long storeId, Long inventoryId, BigDecimal amount, long staffId) {
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw ApiException.bad("扣減數量必須大於 0");
         }
@@ -91,7 +91,7 @@ public class InventoryService {
             throw ApiException.conflict("原料 [" + inventory.getName() + "] 庫存不足！現有: "
                     + current.bookQty() + " " + inventory.getBaseUnit() + "，欲扣除: " + amount);
         }
-        stock.setBookQty(storeId, inventoryId, current.bookQty().subtract(amount));
+        ledger.adjust(storeId, inventoryId, amount.negate(), InventoryLedger.Type.MANUAL_DEDUCT, null, staffId, "手動扣除");
         return getInventoryById(storeId, inventoryId);
     }
 

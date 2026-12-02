@@ -70,8 +70,9 @@ public class InventoryController {
     @PutMapping("/{inventoryId}/stock")
     public ResponseEntity<Inventory> updateStock(
             @PathVariable("inventoryId") Long inventoryId,
-            @Valid @RequestBody StockQuantityRequest request) {
-        Inventory inventory = inventoryService.updateStock(stores.id(), inventoryId, request.quantity());
+            @Valid @RequestBody StockQuantityRequest request,
+            Principal principal) {
+        Inventory inventory = inventoryService.updateStock(stores.id(), inventoryId, request.quantity(), currentStaffId(principal));
         return ResponseEntity.ok(inventory);
     }
 
@@ -82,8 +83,9 @@ public class InventoryController {
     @PostMapping("/{inventoryId}/deduct")
     public ResponseEntity<Inventory> deductStock(
             @PathVariable("inventoryId") Long inventoryId,
-            @Valid @RequestBody StockQuantityRequest request) {
-        Inventory inventory = inventoryService.deductStock(stores.id(), inventoryId, request.quantity());
+            @Valid @RequestBody StockQuantityRequest request,
+            Principal principal) {
+        Inventory inventory = inventoryService.deductStock(stores.id(), inventoryId, request.quantity(), currentStaffId(principal));
         return ResponseEntity.ok(inventory);
     }
 
