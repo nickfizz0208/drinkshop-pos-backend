@@ -43,7 +43,9 @@ public final class StoreAdminDtos {
             @Size(max = 120, message = "地址最多 120 字") String address,
             @Size(max = 20, message = "電話最多 20 字") @Pattern(regexp = "[0-9()#+\\- ]*", message = "電話只能有數字、空白、-、#、()、+") String phone,
             @DecimalMin("-90") @DecimalMax("90") @Digits(integer = 3, fraction = 7) BigDecimal lat,
-            @DecimalMin("-180") @DecimalMax("180") @Digits(integer = 3, fraction = 7) BigDecimal lng) { }
+            @DecimalMin("-180") @DecimalMax("180") @Digits(integer = 3, fraction = 7) BigDecimal lng,
+            /** POS 前台、後台帳號的初始密碼（071）：建立分店時一起建這兩個共用帳號，帳號是「代碼小寫_pos」「代碼小寫_back」。 */
+            @NotBlank(message = "請填 POS 帳號初始密碼") @Size(min = 8, max = 64, message = "POS 密碼要 8～64 字") String posPassword) { }
 
     /** 修改分店（代碼不能改）。 */
     public record UpdateRequest(

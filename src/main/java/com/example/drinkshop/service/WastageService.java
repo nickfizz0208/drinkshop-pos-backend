@@ -26,6 +26,9 @@ public class WastageService {
     private final PosRepository repo;
     private final EntityManager em;
     private final Clock clock;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessDay days;
     private final boolean rawEnabled;
 
     public WastageService(InventoryService inventory, OrderItemRepository items, OrderService orders,
@@ -42,7 +45,7 @@ public class WastageService {
         if (id==null || id<=0 || quantity==null || quantity.signum()<=0 || quantity.scale()>2)
             throw ApiException.bad("請填寫原料編號與大於零、最多兩位小數的數量");
         if (reason==null || reason.isBlank() || reason.trim().length()>255) throw ApiException.bad("請填寫 255 字內的損耗原因");
-        LocalDate date=LocalDate.now(clock);
+        LocalDate date=days.today(storeId);
         var shift=repo.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE",storeId,date);
         if (shift.isEmpty() || !"OPEN".equals(shift.getFirst().get("status")))
             throw ApiException.conflict("當日未開班或已日結，不能登記原料損耗");

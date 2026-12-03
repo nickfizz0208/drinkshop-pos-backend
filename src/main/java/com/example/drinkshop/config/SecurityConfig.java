@@ -147,6 +147,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/material-withdrawals", "/api/material-withdrawals/**").hasAnyRole("POS_BACK", "MANAGER")
                         // 帳面異動紀錄（068）：店長看自己店的
                         .requestMatchers("/api/inventory-movements", "/api/inventory-movements/**").hasRole("MANAGER")
+                        // 店面管理（069）：自動關店時間、員工帳號，只限店長
+                        .requestMatchers("/api/store-manage", "/api/store-manage/**").hasRole("MANAGER")
                         // 倉庫・庫存總覽（068）：只限店長
                         .requestMatchers("/api/warehouse", "/api/warehouse/**").hasRole("MANAGER")
                         // 進貨申請（065）：店長申請、取消、收貨；總部核准、退回、出貨、看紀錄

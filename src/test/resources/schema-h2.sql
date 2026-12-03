@@ -17,6 +17,7 @@ CREATE TABLE store (
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NULL,
+  auto_close_time TIME NULL,
   CONSTRAINT chk_store_location CHECK ((lat IS NULL AND lng IS NULL) OR (lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180)),
   CONSTRAINT uq_store_code UNIQUE (code),
   CONSTRAINT uq_store_name UNIQUE (name)
@@ -206,6 +207,10 @@ CREATE TABLE daily_shift (
   diff_reason VARCHAR(255) NULL,
   closed_by BIGINT NULL,
   closed_at DATETIME(6) NULL,
+  reopened_at DATETIME(6) NULL,
+  cashier_staff_id BIGINT NULL,
+  cashier_since DATETIME(6) NULL,
+  FOREIGN KEY (cashier_staff_id) REFERENCES staff_account(staff_id),
   FOREIGN KEY (opened_by) REFERENCES staff_account(staff_id),
   FOREIGN KEY (closed_by) REFERENCES staff_account(staff_id),
   CONSTRAINT fk_daily_shift_store FOREIGN KEY (store_id) REFERENCES store(store_id),
@@ -219,7 +224,7 @@ CREATE TABLE daily_shift (
       AND revenue_by_payment IS NOT NULL AND cups IS NOT NULL
       AND expected_cash IS NOT NULL
       AND ((counted_cash IS NOT NULL AND closed_by IS NOT NULL)
-        OR (counted_cash IS NULL AND closed_by IS NULL AND diff_reason IS NOT NULL AND diff_reason = '系統逾午夜自動收班')))),
+        OR (counted_cash IS NULL AND closed_by IS NULL AND diff_reason IS NOT NULL AND diff_reason IN ('系統逾午夜自動收班', '系統定時自動關店'))))),
   CHECK (counted_cash IS NULL OR expected_cash IS NULL OR counted_cash >= expected_cash
     OR (diff_reason IS NOT NULL AND CHAR_LENGTH(TRIM(diff_reason)) > 0))
 );
@@ -245,6 +250,7 @@ CREATE TABLE pos_order (
   address_note VARCHAR(255) NULL,
   note VARCHAR(255) NULL,
   created_by BIGINT NOT NULL,
+  cashier_staff_id BIGINT NULL,
   platform_no VARCHAR(80) NULL UNIQUE,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
@@ -252,6 +258,7 @@ CREATE TABLE pos_order (
   CONSTRAINT fk_order_shift FOREIGN KEY (store_id, business_date) REFERENCES daily_shift(store_id, business_date),
   CONSTRAINT fk_order_member FOREIGN KEY (store_id, member_phone) REFERENCES member(store_id, phone) ON UPDATE CASCADE,
   FOREIGN KEY (created_by) REFERENCES staff_account(staff_id),
+  FOREIGN KEY (cashier_staff_id) REFERENCES staff_account(staff_id),
   INDEX idx_order_date_payment (store_id, business_date, payment),
   CHECK (total >= 0 AND delivery_fee >= 0),
   CHECK (distance IS NULL OR distance >= 0),

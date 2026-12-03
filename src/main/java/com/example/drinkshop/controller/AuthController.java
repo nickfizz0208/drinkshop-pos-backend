@@ -24,8 +24,9 @@ public class AuthController {
     public record LoginRequest(@NotBlank(message = "請輸入帳號") String username,
                                @NotBlank(message = "請輸入密碼") String password) {}
     /** storeId、storeName、storeCode（052）：所屬分店；總部帳號是 null。 */
+    /** closeTime（069）：這間店的結算時間（HH:mm，也是營業日的分界）；沒設定或總部是 null。 */
     public record StaffInfo(long staffId, String username, String name, String level,
-                            Long storeId, String storeName, String storeCode) {}
+                            Long storeId, String storeName, String storeCode, String closeTime) {}
     public record LoginResponse(String token, Instant expiresAt, StaffInfo staff) {}
 
     private final AuthenticationManager authenticationManager;
@@ -59,6 +60,15 @@ public class AuthController {
         if (store != null && !store.active()) throw ApiException.forbidden(CurrentStore.DEACTIVATED);
         return new LoginResponse(token.value(), token.expiresAt(),
             new StaffInfo(staff.id(), staff.username(), staff.name(), staff.level(),
-                staff.storeId(), store == null ? null : store.name(), store == null ? null : store.code()));
+                staff.storeId(), store == null ? null : store.name(), store == null ? null : store.code(), closeTime(store)));
+    }
+
+    /** 營業日（069）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.example.drinkshop.service.BusinessDay days;
+    private String closeTime(CurrentStore.Store store) {
+        if (store == null) return null;
+        var t = days.cutoff(store.id());
+        return t == null ? null : t.toString().substring(0, 5);
     }
 }

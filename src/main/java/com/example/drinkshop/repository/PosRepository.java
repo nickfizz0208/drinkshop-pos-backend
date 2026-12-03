@@ -53,6 +53,10 @@ public class PosRepository {
     public Map<String,Object> detail(long id) {
         var order = new LinkedHashMap<>(order(id));
         order.remove("request_hash");
+        // 收銀員（070）的名字
+        Object cashier = order.get("cashier_staff_id");
+        order.put("cashier_name", cashier == null ? null
+            : jdbc.queryForList("SELECT name FROM staff_account WHERE staff_id=?", String.class, ((Number) cashier).longValue()).stream().findFirst().orElse(null));
         var items = items(id);
         for (var item : items) {
             item.remove("deducted_inventory_json");

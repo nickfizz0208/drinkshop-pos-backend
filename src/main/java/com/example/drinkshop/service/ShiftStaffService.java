@@ -41,6 +41,9 @@ public class ShiftStaffService {
     private final PosRepository pos;
     private final Clock clock;
     private final CurrentStore stores;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessDay days;
     private final ClockPinService pins;
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
@@ -59,7 +62,8 @@ public class ShiftStaffService {
     }
 
     public LocalDate today() {
-        return LocalDate.now(clock);
+        // 營業日（069）：照這間店的結算時間；總部帳號沒有分店，照日曆
+        return stores.find().map(s -> days.today(s.id())).orElse(LocalDate.now(clock));
     }
 
     // ---------- 打卡 ----------

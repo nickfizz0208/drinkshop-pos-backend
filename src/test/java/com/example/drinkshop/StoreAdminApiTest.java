@@ -44,7 +44,7 @@ class StoreAdminApiTest {
     }
 
     private String createBody(String code, String name, String city) {
-        return "{\"code\":\""+code+"\",\"name\":\""+name+"\",\"city\":\""+city+"\",\"address\":\"高雄市鳳山區光復路一段1號\",\"phone\":\"07-1234567\"}";
+        return "{\"code\":\""+code+"\",\"name\":\""+name+"\",\"city\":\""+city+"\",\"address\":\"高雄市鳳山區光復路一段1號\",\"phone\":\"07-1234567\",\"posPassword\":\"tea2026ok\"}";
     }
 
     @Test
@@ -58,6 +58,10 @@ class StoreAdminApiTest {
             .andExpect(jsonPath("$.logs[0].action").value("CREATE"))
             .andExpect(jsonPath("$.logs[0].staffName").value("總部小陳"));
         long id=jdbc.queryForObject("SELECT store_id FROM store WHERE code='FS'",Long.class);
+        // POS 前台、後台帳號跟著建（071）
+        assertEquals("POS",jdbc.queryForObject("SELECT level FROM staff_account WHERE username='fs_pos' AND store_id=?",String.class,id));
+        assertEquals("POS_BACK",jdbc.queryForObject("SELECT level FROM staff_account WHERE username='fs_back' AND store_id=?",String.class,id));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"fs_pos\",\"password\":\"tea2026ok\"}")).andExpect(status().isOk());
 
         // 代碼、名稱不能重複；縣市要在清單裡；座標要一起給
         mvc.perform(post("/api/hq-stores").with(login("s_hq",PASSWORD)).contentType(MediaType.APPLICATION_JSON)

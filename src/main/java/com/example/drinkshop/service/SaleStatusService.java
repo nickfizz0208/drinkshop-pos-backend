@@ -167,7 +167,7 @@ public class SaleStatusService {
         if (changes == null || changes.isEmpty()) return 0;
         Set<Long> seen = new HashSet<>();
         // 今日售完：售完到今天（台北時間），明天自動恢復；沒給或 false＝永久售完
-        var today = repo.today();
+        var today = repo.today(store);
         for (var c : changes) {
             if (!seen.add(c.id())) throw ApiException.bad(kind.label + "重複：" + c.id());
             var until = Boolean.TRUE.equals(c.todayOnly()) ? today : null;

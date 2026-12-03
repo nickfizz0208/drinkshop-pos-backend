@@ -157,6 +157,15 @@ public class StoreAdminService {
         var xy = coordsFor(city, blank(req.address()), req.lat(), req.lng(), null);
         if (count("SELECT COUNT(*) FROM store WHERE code = ?", code) > 0) throw ApiException.conflict("代碼 " + code + " 已經有分店使用");
         if (count("SELECT COUNT(*) FROM store WHERE name = ?", name) > 0) throw ApiException.conflict("已經有分店叫「" + name + "」");
+        // POS 前台、後台共用帳號跟著分店一起建（071）
+        String front = posUsername(code, "pos"), back = posUsername(code, "back");
+        String posPassword = req.posPassword();
+        if (!posPassword.matches(".*[A-Za-z].*") || !posPassword.matches(".*[0-9].*")) throw ApiException.bad("POS 密碼要同時有英文和數字");
+        for (String u : List.of(front, back)) {
+            if (posPassword.toLowerCase(Locale.ROOT).contains(u)) throw ApiException.bad("POS 密碼不能包含帳號");
+            if (count("SELECT COUNT(*) FROM staff_account WHERE LOWER(username) = ?", u) > 0)
+                throw ApiException.conflict("帳號「" + u + "」已經有人使用，請換一個分店代碼");
+        }
         try {
             jdbc.update("INSERT INTO store (code, name, city, address, phone, lat, lng, active) VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)",
                     code, name, city, blank(req.address()), blank(req.phone()), xy[0], xy[1]);
@@ -164,7 +173,12 @@ public class StoreAdminService {
             throw ApiException.conflict("代碼或名稱已經有分店使用");
         }
         long id = jdbc.queryForObject("SELECT store_id FROM store WHERE code = ?", Long.class, code);
-        log(id, "CREATE", "新增分店 " + code + " " + name + "（" + city + "）", actor);
+        String hash = passwords.encode(posPassword);
+        jdbc.update("INSERT INTO staff_account (store_id, username, password_hash, name, level, active) VALUES (?, ?, ?, ?, 'POS', TRUE)",
+                id, front, hash, name + " POS 前台");
+        jdbc.update("INSERT INTO staff_account (store_id, username, password_hash, name, level, active) VALUES (?, ?, ?, ?, 'POS_BACK', TRUE)",
+                id, back, hash, name + " POS 後台");
+        log(id, "CREATE", "新增分店 " + code + " " + name + "（" + city + "）；POS 帳號：" + front + "（前台）、" + back + "（後台）", actor);
         return detail(id);
     }
 
@@ -211,6 +225,9 @@ public class StoreAdminService {
         log(storeId, active ? "ACTIVATE" : "DEACTIVATE", reason, actor);
         return detail(storeId);
     }
+
+    /** POS 共用帳號的帳號名稱：分店代碼小寫＋_pos／_back（071）。 */
+    static String posUsername(String code, String suffix) { return code.toLowerCase(Locale.ROOT) + "_" + suffix; }
 
     // ---- 內部 ----
 
