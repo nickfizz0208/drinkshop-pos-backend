@@ -110,7 +110,7 @@ class WithdrawalApiTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[?(@.inventoryId==1)].bookQty").value(150.0))
             .andExpect(jsonPath("$[?(@.inventoryId==1)].withdrawn7d").value(50.0))
-            .andExpect(jsonPath("$[?(@.inventoryId==3)].withdrawn7d").value(0.0));
+            .andExpect(jsonPath("$[?(@.inventoryId==3)].withdrawn7d").value(0));
         mvc.perform(get("/api/warehouse/stock").with(login("w_back",PASSWORD))).andExpect(status().isForbidden());
     }
 
