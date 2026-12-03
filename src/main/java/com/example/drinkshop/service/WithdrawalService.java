@@ -28,6 +28,9 @@ public class WithdrawalService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final CurrentStore stores;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessDay days;
     private final InventoryLedger ledger;
 
     public WithdrawalService(JdbcTemplate jdbc, Clock clock, CurrentStore stores, InventoryLedger ledger) {
@@ -63,6 +66,7 @@ public class WithdrawalService {
         for (var line : req.lines())
             if (!active.contains(line.inventoryId())) throw ApiException.bad("原料編號 " + line.inventoryId() + " 不存在或已封存");
         LocalDateTime now = LocalDateTime.now(clock).withNano(0);
+        LocalDate businessDate = days.today(store);
         String note = blank(req.note());
         var created = new ArrayList<Long>();
         var byItem = new TreeMap<Long, Long>(); // 原料編號 → 取料編號；扣帳面時照原料編號順序鎖，避免死結
@@ -72,7 +76,7 @@ public class WithdrawalService {
                 var ps = con.prepareStatement("""
                         INSERT INTO material_withdrawal (store_id, business_date, inventory_id, qty, taken_by, recorded_by, taken_at, note)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", new String[] { "withdrawal_id" });
-                ps.setLong(1, store); ps.setObject(2, now.toLocalDate()); ps.setLong(3, line.inventoryId()); ps.setBigDecimal(4, line.qty());
+                ps.setLong(1, store); ps.setObject(2, businessDate); ps.setLong(3, line.inventoryId()); ps.setBigDecimal(4, line.qty());
                 ps.setLong(5, takenBy); ps.setLong(6, actor.id()); ps.setTimestamp(7, Timestamp.valueOf(now)); ps.setString(8, note);
                 return ps;
             }, holder);
@@ -146,7 +150,7 @@ public class WithdrawalService {
                 rs.getString("void_reason")), args);
     }
 
-    private LocalDate today() { return LocalDate.now(clock); }
+    private LocalDate today() { return days.today(stores.id()); }
 
     private static LocalDate date(Object v) {
         if (v instanceof java.sql.Date d) return d.toLocalDate();

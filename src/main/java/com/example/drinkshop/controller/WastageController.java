@@ -27,6 +27,9 @@ public class WastageController {
     private final PosRepository posRepository;
     private final java.time.Clock clock;
     private final com.example.drinkshop.service.CurrentStore stores;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.example.drinkshop.service.BusinessDay days;
 
     public WastageController(WastageService wastageService, PosRepository posRepository, java.time.Clock clock,
                              com.example.drinkshop.service.CurrentStore stores) {
@@ -43,7 +46,7 @@ public class WastageController {
             @Valid @RequestBody RawMaterialWastageRequest request,
             Principal principal) {
         if (request.inventoryId() == null) {
-            throw com.example.drinkshop.exception.ApiException.bad("原料庫存編號不能為空");
+            throw com.example.drinkshop.exception.ApiException.bad("原料庫存編號不得為空");
         }
         Long staffId = currentStaffId(principal);
 
@@ -81,7 +84,7 @@ public class WastageController {
     public ResponseEntity<DailyWastageSummaryResponse> getDailyWastageSummary(
             @RequestParam(name = "date", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             Principal principal) {
-        LocalDate targetDate = date != null ? date : LocalDate.now(clock);
+        LocalDate targetDate = date != null ? date : days.today(stores.id());
         Long filterStaffId = resolveViewerFilterStaffId(principal);
         DailyWastageSummaryResponse summary = wastageService.getDailyWastageSummary(stores.id(), targetDate, filterStaffId);
         return ResponseEntity.ok(summary);
@@ -95,7 +98,7 @@ public class WastageController {
     public ResponseEntity<DailyWastageSummaryResponse> getMonthlyWastageSummary(
             @RequestParam(name = "month", required = false) @DateTimeFormat(pattern = "yyyy-MM") java.time.YearMonth month,
             Principal principal) {
-        java.time.YearMonth targetMonth = month != null ? month : java.time.YearMonth.from(LocalDate.now(clock));
+        java.time.YearMonth targetMonth = month != null ? month : java.time.YearMonth.from(days.today(stores.id()));
         Long filterStaffId = resolveViewerFilterStaffId(principal);
         DailyWastageSummaryResponse summary = wastageService.getMonthlyWastageSummary(stores.id(), targetMonth, filterStaffId);
         return ResponseEntity.ok(summary);

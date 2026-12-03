@@ -24,6 +24,9 @@ public class PrepBatchService {
     private final PosRepository repo;
     private final Clock clock;
     private final CurrentStore stores;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessDay days;
     public PrepBatchService(PosRepository repo, Clock clock, CurrentStore stores) { this.repo = repo; this.clock = clock; this.stores = stores; }
 
     @Transactional(readOnly = true)
@@ -37,7 +40,7 @@ public class PrepBatchService {
     /** 某一天的備料、報廢與總覽；date 是 null＝今天。 */
     @Transactional(readOnly = true)
     public Day day(LocalDate date) {
-        LocalDate target = date == null ? LocalDate.now(clock) : date;
+        LocalDate target = date == null ? days.today(stores.id()) : date;
         long store = stores.id();
         var rows = repo.rows(SELECT_BATCH + " WHERE b.store_id = ? AND b.business_date = ? ORDER BY b.made_at DESC, b.batch_id DESC", store, target)
             .stream().map(PrepBatchService::row).toList();
@@ -56,7 +59,7 @@ public class PrepBatchService {
         long id = repo.insert("batch_id", """
             INSERT INTO prep_batch(store_id, business_date, prep_id, qty, made_by, recorded_by, made_at, note)
             VALUES (?,?,?,?,?,?,?,?)
-            """, store, now.toLocalDate(), request.prepId(), request.qty(), madeBy, current.id(), now, note);
+            """, store, days.today(store), request.prepId(), request.qty(), madeBy, current.id(), now, note);
         return row(repo.one(SELECT_BATCH + " WHERE b.batch_id = ?", id));
     }
 
@@ -69,7 +72,7 @@ public class PrepBatchService {
         long id = repo.insert("waste_id", """
             INSERT INTO prep_waste(store_id, business_date, prep_id, qty, wasted_by, recorded_by, wasted_at, note)
             VALUES (?,?,?,?,?,?,?,?)
-            """, store, now.toLocalDate(), request.prepId(), request.qty(), wastedBy, current.id(), now, request.note().trim());
+            """, store, days.today(store), request.prepId(), request.qty(), wastedBy, current.id(), now, request.note().trim());
         return wasteRow(repo.one(SELECT_WASTE + " WHERE w.waste_id = ?", id));
     }
 

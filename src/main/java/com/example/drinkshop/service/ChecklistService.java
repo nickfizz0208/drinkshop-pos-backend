@@ -30,6 +30,9 @@ public class ChecklistService {
     private final ShiftStaffService shiftStaff;
     private final Clock clock;
     private final CurrentStore stores;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessDay days;
 
     public ChecklistService(ChecklistItemRepository items, ChecklistRecordRepository records,
                             ShiftStaffService shiftStaff, Clock clock, CurrentStore stores) {
@@ -81,7 +84,7 @@ public class ChecklistService {
     /** 檢查表畫面：所有啟用中的項目，以及指定日期所屬那一期的完成狀況。 */
     @Transactional(readOnly = true)
     public List<BoardRow> board(LocalDate date) {
-        var day = date == null ? LocalDate.now(clock) : date;
+        var day = date == null ? days.today(stores.id()) : date;
         long store = stores.id();
         return items.findActiveVisible(store).stream().map(item -> {
             String period = period(item.getFrequency(), day);
@@ -109,7 +112,7 @@ public class ChecklistService {
         if (!shiftStaff.isOnDuty(staffId)) throw ApiException.conflict("目前不在班，請先打卡上班");
         var now = LocalDateTime.now(clock);
         var record = new ChecklistRecord(stores.id(), item.getId(), staffId,
-            period(item.getFrequency(), now.toLocalDate()), now);
+            period(item.getFrequency(), days.today(stores.id())), now);
         return toResponse(records.saveAndFlush(record));
     }
 

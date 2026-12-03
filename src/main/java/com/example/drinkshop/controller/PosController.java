@@ -30,6 +30,9 @@ public class PosController {
     private final Clock clock;
     private final ApplicationAvailability availability;
     private final com.example.drinkshop.service.CurrentStore stores;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.example.drinkshop.service.BusinessDay days;
     public PosController(PosRepository repo,OrderService orders,RuleService rules,PhotoService photos,Clock clock,ApplicationAvailability availability,
                          com.example.drinkshop.service.CurrentStore stores) {
         this.repo=repo; this.orders=orders; this.rules=rules; this.photos=photos; this.clock=clock; this.availability=availability; this.stores=stores;
@@ -55,6 +58,9 @@ public class PosController {
         result.put("storeId",staff.storeId());
         result.put("storeName",store==null?null:store.name());
         result.put("storeCode",store==null?null:store.code());
+        // 結算時間（069）：營業日的分界，前端用它算「今天」是哪個營業日
+        var cutoff=store==null?null:days.cutoff(store.id());
+        result.put("closeTime",cutoff==null?null:cutoff.toString().substring(0,5));
         return result;
     }
     @GetMapping("/menu")
@@ -62,7 +68,7 @@ public class PosController {
         // 分店（052）：售完照登入帳號那間店。總部帳號沒有分店（登入時也會讀菜單）：只看總部上架，-1 不會對到任何分店的停售
         long store=stores.find().map(com.example.drinkshop.service.CurrentStore.Store::id).orElse(-1L);
         // 售完（063）：今日售完過了今天就自動恢復，所以要用今天的日期比
-        LocalDate today=LocalDate.now(clock);
+        LocalDate today=store<0?LocalDate.now(clock):days.today(store);
         // 點餐菜單只列必要欄位，不能把扣料配方或帳號密碼雜湊傳給前端。
         // 容量價格（030）：price_m、price_l、price_bottle，null＝這杯不賣這個容量。
         // 不可售飲品另列，購物車無法加入，保留 products 只回傳可售的契約。
@@ -89,8 +95,10 @@ public class PosController {
     // 依營業日查全部訂單；待處理／待取餐／當日紀錄的顯示篩選由前端負責。
     @GetMapping("/orders")
     List<Map<String,Object>> list(@RequestParam(name = "date", required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate date) {
-        return repo.rows("SELECT order_id,order_no,business_date,source,payment,payment_status,paid_amount,refunded_amount,total,status,created_at FROM pos_order WHERE store_id=? AND business_date=? ORDER BY order_id DESC",
-            stores.id(),date==null?LocalDate.now(clock):date);
+        return repo.rows("SELECT order_id,order_no,business_date,source,payment,payment_status,paid_amount,refunded_amount,total,status,created_at,"
+            +"(SELECT c.name FROM staff_account c WHERE c.staff_id=pos_order.cashier_staff_id) AS cashier_name"
+            +" FROM pos_order WHERE store_id=? AND business_date=? ORDER BY order_id DESC",
+            stores.id(),date==null?days.today(stores.id()):date);
     }
     @GetMapping("/orders/{id}")
     Map<String,Object> detail(@PathVariable("id") long id) { orders.requireOrderOfStore(id); return repo.detail(id); }

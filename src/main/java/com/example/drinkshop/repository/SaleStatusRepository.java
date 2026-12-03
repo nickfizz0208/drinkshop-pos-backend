@@ -100,16 +100,16 @@ public class SaleStatusRepository {
     }
 
     private final JdbcTemplate jdbc;
-    private final Clock clock;
-    public SaleStatusRepository(JdbcTemplate jdbc, Clock clock) { this.jdbc = jdbc; this.clock = clock; }
-    /** 今天（台北時間）：售完期限比這一天。 */
-    public LocalDate today() { return LocalDate.now(clock); }
+    private final com.example.drinkshop.service.BusinessDay days;
+    public SaleStatusRepository(JdbcTemplate jdbc, com.example.drinkshop.service.BusinessDay days) { this.jdbc = jdbc; this.days = days; }
+    /** 這間店今天的營業日（069）：售完期限比這一天。 */
+    public LocalDate today(long store) { return days.today(store); }
 
     /** 讓某一杯飲品在這間店不能賣的材料名稱：停售的原料、停售的半成品、半成品裡 link＝TRUE 的停售材料（含更下層）。 */
     public List<String> stoppedMaterialsOfProduct(long store, long productId) {
         var names = new LinkedHashSet<String>(jdbc.queryForList(
             "SELECT i.name FROM product_recipe r JOIN inventory i ON i.inventory_id = r.inventory_id"
-            + " WHERE r.product_id = ? AND " + inventoryOff("i", store, today()) + " ORDER BY r.sort_order, r.line_id", String.class, productId));
+            + " WHERE r.product_id = ? AND " + inventoryOff("i", store, today(store)) + " ORDER BY r.sort_order, r.line_id", String.class, productId));
         for (long prep : jdbc.queryForList("SELECT prep_id FROM product_recipe WHERE product_id = ? AND prep_id IS NOT NULL"
                 + " ORDER BY sort_order, line_id", Long.class, productId)) {
             stoppedInPrep(store, prep, 0, names, new HashSet<>());
@@ -120,7 +120,7 @@ public class SaleStatusRepository {
     public List<String> stoppedMaterialsOfTopping(long store, long toppingId) {
         var names = new LinkedHashSet<String>(jdbc.queryForList(
             "SELECT i.name FROM topping t JOIN inventory i ON i.inventory_id = t.inventory_id"
-            + " WHERE t.topping_id = ? AND " + inventoryOff("i", store, today()), String.class, toppingId));
+            + " WHERE t.topping_id = ? AND " + inventoryOff("i", store, today(store)), String.class, toppingId));
         for (long prep : jdbc.queryForList("SELECT prep_id FROM topping WHERE topping_id = ? AND prep_id IS NOT NULL", Long.class, toppingId)) {
             stoppedInPrep(store, prep, 0, names, new HashSet<>());
         }
@@ -128,10 +128,10 @@ public class SaleStatusRepository {
     }
     private void stoppedInPrep(long store, long prepId, int level, Set<String> names, Set<Long> seen) {
         if (!seen.add(prepId)) return;
-        names.addAll(jdbc.queryForList("SELECT x.name FROM prep_item x WHERE x.prep_id = ? AND " + prepOff("x", store, today()), String.class, prepId));
+        names.addAll(jdbc.queryForList("SELECT x.name FROM prep_item x WHERE x.prep_id = ? AND " + prepOff("x", store, today(store)), String.class, prepId));
         names.addAll(jdbc.queryForList(
             "SELECT i.name FROM prep_item_ingredient g JOIN inventory i ON i.inventory_id = g.inventory_id"
-            + " WHERE g.prep_id = ? AND g.link = TRUE AND " + inventoryOff("i", store, today()) + " ORDER BY g.line_id", String.class, prepId));
+            + " WHERE g.prep_id = ? AND g.link = TRUE AND " + inventoryOff("i", store, today(store)) + " ORDER BY g.line_id", String.class, prepId));
         if (level >= MAX_SUB_PREP_LEVELS) return;
         for (long sub : jdbc.queryForList("SELECT sub_prep_id FROM prep_item_ingredient WHERE prep_id = ? AND sub_prep_id IS NOT NULL"
                 + " AND link = TRUE ORDER BY line_id", Long.class, prepId)) {
@@ -141,35 +141,35 @@ public class SaleStatusRepository {
 
     /** 加料在這間店是不是停售（自己停售，不含材料連動）。 */
     public boolean toppingSelfStopped(long store, long toppingId) {
-        return !jdbc.queryForList("SELECT 1 FROM topping t WHERE t.topping_id = ? AND " + toppingOff("t", store, today()), toppingId).isEmpty();
+        return !jdbc.queryForList("SELECT 1 FROM topping t WHERE t.topping_id = ? AND " + toppingOff("t", store, today(store)), toppingId).isEmpty();
     }
     /** 飲品在這間店是不是停售（自己停售，不含材料連動）。 */
     public boolean productSelfStopped(long store, long productId) {
-        return !jdbc.queryForList("SELECT 1 FROM product p WHERE p.product_id = ? AND " + productOff("p", store, today()), productId).isEmpty();
+        return !jdbc.queryForList("SELECT 1 FROM product p WHERE p.product_id = ? AND " + productOff("p", store, today(store)), productId).isEmpty();
     }
     // 售完管理頁：on_sale 是這間店實際的狀態（總部上架且這間店沒售完）；sold_out_until＝今日售完到哪一天，NULL＝永久或沒售完
     public List<Map<String, Object>> inventories(long store) {
-        return jdbc.queryForList("SELECT i.inventory_id, i.name, i.category, CASE WHEN " + inventoryOff("i", store, today())
-            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.INVENTORY, "i", store, today()) + " AS sold_out_until, i.show_in_sale FROM inventory i ORDER BY i.inventory_id");
+        return jdbc.queryForList("SELECT i.inventory_id, i.name, i.category, CASE WHEN " + inventoryOff("i", store, today(store))
+            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.INVENTORY, "i", store, today(store)) + " AS sold_out_until, i.show_in_sale FROM inventory i ORDER BY i.inventory_id");
     }
     public List<Map<String, Object>> preps(long store) {
-        return jdbc.queryForList("SELECT x.prep_id, x.name, x.category, CASE WHEN " + prepOff("x", store, today())
-            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.PREP, "x", store, today()) + " AS sold_out_until, x.show_in_sale FROM prep_item x ORDER BY x.prep_id");
+        return jdbc.queryForList("SELECT x.prep_id, x.name, x.category, CASE WHEN " + prepOff("x", store, today(store))
+            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.PREP, "x", store, today(store)) + " AS sold_out_until, x.show_in_sale FROM prep_item x ORDER BY x.prep_id");
     }
     public List<Map<String, Object>> prepIngredients() {
         return jdbc.queryForList("SELECT prep_id, inventory_id, sub_prep_id, link FROM prep_item_ingredient ORDER BY prep_id, line_id");
     }
     public List<Map<String, Object>> products(long store) {
-        return jdbc.queryForList("SELECT p.product_id, p.name, p.category, CASE WHEN " + productOff("p", store, today())
-            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.PRODUCT, "p", store, today()) + " AS sold_out_until, p.show_in_sale"
+        return jdbc.queryForList("SELECT p.product_id, p.name, p.category, CASE WHEN " + productOff("p", store, today(store))
+            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.PRODUCT, "p", store, today(store)) + " AS sold_out_until, p.show_in_sale"
             + " FROM product p ORDER BY p.product_id");
     }
     public List<Map<String, Object>> recipeLines() {
         return jdbc.queryForList("SELECT product_id, inventory_id, prep_id FROM product_recipe ORDER BY product_id, sort_order, line_id");
     }
     public List<Map<String, Object>> toppings(long store) {
-        return jdbc.queryForList("SELECT t.topping_id, t.name, CASE WHEN " + toppingOff("t", store, today())
-            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.TOPPING, "t", store, today()) + " AS sold_out_until, t.show_in_sale, t.inventory_id, t.prep_id FROM topping t ORDER BY t.topping_id");
+        return jdbc.queryForList("SELECT t.topping_id, t.name, CASE WHEN " + toppingOff("t", store, today(store))
+            + " THEN FALSE ELSE TRUE END AS on_sale, " + soldOutUntil(Kind.TOPPING, "t", store, today(store)) + " AS sold_out_until, t.show_in_sale, t.inventory_id, t.prep_id FROM topping t ORDER BY t.topping_id");
     }
 
     /**

@@ -30,6 +30,10 @@ public class OrderService {
     private final SaleStatusRepository sale;
     private final Clock clock;
     private final CurrentStore stores;
+    /** 營業日（069）：店長設的結算時間是一天的分界。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private BusinessDay days;
+    private final CashierService cashiers;
     /**
      * 結帳就完成（不經過待製作、製作中、待取餐）：已收款的新訂單直接是 PICKED_UP（畫面顯示「已完成」）；
      * 未收款的停在 PENDING（未完成），收款後才完成。取消一律轉 CANCELLED（不記飲品損耗，損耗走原料報廢回報），已完成的也能取消退款。
@@ -37,8 +41,8 @@ public class OrderService {
      */
     @org.springframework.beans.factory.annotation.Value("${pos.order.complete-on-checkout:false}")
     private boolean completeOnCheckout;
-    public OrderService(PosRepository repo,RuleService rules,SaleStatusRepository sale,Clock clock,CurrentStore stores) {
-        this.repo=repo; this.rules=rules; this.sale=sale; this.clock=clock; this.stores=stores;
+    public OrderService(PosRepository repo,RuleService rules,SaleStatusRepository sale,Clock clock,CurrentStore stores,CashierService cashiers) {
+        this.repo=repo; this.rules=rules; this.sale=sale; this.clock=clock; this.stores=stores; this.cashiers=cashiers;
     }
     // 計價後的暫存明細：price 是「含加料的單杯售價」。
     private record Priced(Item item,Map<String,Object> product,List<Map<String,Object>> toppings,List<Map<String,Object>> options,BigDecimal price) {}
@@ -76,7 +80,7 @@ public class OrderService {
         if (request.unpaid() && (request.payment()!=null || request.receivedCash()!=null))
             throw ApiException.bad("稍後收款的訂單不能填付款方式或實收現金");
         if (!request.unpaid() && request.payment()==null) throw ApiException.bad("請選擇付款方式");
-        LocalDate date=LocalDate.now(clock);
+        LocalDate date=days.today(store.id());
         lockShift(store.id(),date);
         // 同營業日的訂單異動先鎖開班資料，依序處理；等鎖期間可能已建單，所以再查一次。
         existing=repo.rows("SELECT * FROM pos_order WHERE order_no=?",orderNo);
@@ -148,12 +152,14 @@ public class OrderService {
         long orderId;
         try { orderId=repo.insert("order_id", """
             INSERT INTO pos_order(store_id,order_no,business_date,member_phone,source,payment,total,received_cash,change_cash,
-                status,distance,duration,address_note,note,created_by,created_at,request_hash,payment_status,paid_amount)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                status,distance,duration,address_note,note,created_by,created_at,request_hash,payment_status,paid_amount,cashier_staff_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,store.id(),orderNo,date,request.memberPhone(),request.source().name(),request.payment()==null?null:request.payment().name(),total,
             request.receivedCash(),request.payment()==Payment.CASH?request.receivedCash().subtract(total):null,
             initialStatus(request.unpaid()),request.distance(),request.duration(),request.addressNote(),request.note(),staff.id(),now,hash,
-            request.unpaid()?"UNPAID":"PAID",request.unpaid()?Money.ZERO:total);
+            request.unpaid()?"UNPAID":"PAID",request.unpaid()?Money.ZERO:total,
+            // 收銀員（070）：POS 前台的單記下當下的收銀員（沒設定或已下班就是空的）
+            "POS".equals(staff.level())?cashiers.current(store.id(),date):null);
         } catch (org.springframework.dao.DuplicateKeyException sameRequest) {
             // 同一個 requestId 的重送剛好同時進來、另一筆已先寫入：回傳那一張，不建第二張
             existing=repo.rows("SELECT * FROM pos_order WHERE order_no=?",orderNo);
