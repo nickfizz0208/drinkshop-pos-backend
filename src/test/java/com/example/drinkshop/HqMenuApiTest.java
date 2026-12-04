@@ -84,6 +84,25 @@ class HqMenuApiTest {
     }
 
     @Test
+    void hqEditsProductPricesAndEmptyMeansNotSold() throws Exception {
+        mvc.perform(get("/api/hq-materials/products/1/prices").with(login("m_hq",PASSWORD)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.productId").value(1));
+        send(put("/api/hq-materials/products/1/prices"),"{\"priceM\":30,\"priceL\":40,\"priceBottle\":null}")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.priceM").value(30)).andExpect(jsonPath("$.priceL").value(40))
+            .andExpect(jsonPath("$.priceBottle").value(nullValue()));
+        assertEquals(0,new java.math.BigDecimal("40").compareTo(jdbc.queryForObject("SELECT price_l FROM product WHERE product_id=1",java.math.BigDecimal.class)));
+        // 全部不賣、負數、小數、不存在的飲品
+        send(put("/api/hq-materials/products/1/prices"),"{\"priceM\":null,\"priceL\":null,\"priceBottle\":null}").andExpect(status().isBadRequest());
+        send(put("/api/hq-materials/products/1/prices"),"{\"priceM\":-1}").andExpect(status().isBadRequest());
+        send(put("/api/hq-materials/products/1/prices"),"{\"priceM\":30.5}").andExpect(status().isBadRequest());
+        send(put("/api/hq-materials/products/99999/prices"),"{\"priceM\":30}").andExpect(status().isNotFound());
+        // 只限總部
+        mvc.perform(put("/api/hq-materials/products/1/prices").with(login("m_mgr",PASSWORD))
+            .contentType(MediaType.APPLICATION_JSON).content("{\"priceM\":1}")).andExpect(status().isForbidden());
+    }
+
+    @Test
     void rulesCreateUpdateToggleDelete() throws Exception {
         // 舊格式規則照樣列出，但標成不能編輯
         mvc.perform(get("/api/hq-materials/rules").with(login("m_hq",PASSWORD)))

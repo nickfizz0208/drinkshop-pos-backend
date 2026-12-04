@@ -114,6 +114,8 @@ CREATE TABLE product (
   on_sale BOOLEAN NOT NULL DEFAULT TRUE,
   show_in_sale BOOLEAN NOT NULL DEFAULT TRUE,
   CHECK ((price_m IS NULL OR price_m >= 0) AND (price_l IS NULL OR price_l >= 0) AND (price_bottle IS NULL OR price_bottle >= 0)),
+  kind VARCHAR(8) NOT NULL DEFAULT 'DRINK',
+  CHECK (kind IN ('DRINK', 'GOODS')),
   CHECK (price_m IS NOT NULL OR price_l IS NOT NULL OR price_bottle IS NOT NULL)
 );
 

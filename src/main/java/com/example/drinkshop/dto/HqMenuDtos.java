@@ -58,6 +58,18 @@ public final class HqMenuDtos {
     public record ProductStateRow(long productId, boolean archived) { }
 
     /**
+     * 飲品售價（總部飲品頁）：中杯、大杯、瓶裝各一個價格，空的＝這個容量不賣；至少要賣一種。
+     * 只收整數元。改價只影響之後的新訂單：舊訂單存的是當時的售價（order_item.unit_price），不會跟著變。
+     */
+    public record ProductPrices(
+            @DecimalMin(value = "0", message = "售價不能是負數") @Digits(integer = 6, fraction = 0, message = "售價要是整數元，最多 6 位數") BigDecimal priceM,
+            @DecimalMin(value = "0", message = "售價不能是負數") @Digits(integer = 6, fraction = 0, message = "售價要是整數元，最多 6 位數") BigDecimal priceL,
+            @DecimalMin(value = "0", message = "售價不能是負數") @Digits(integer = 6, fraction = 0, message = "售價要是整數元，最多 6 位數") BigDecimal priceBottle) { }
+
+    /** kind（073）：DRINK 飲料、GOODS 非飲料商品（只用一個售價，記在 priceM）。 */
+    public record ProductPricesRow(long productId, String name, String kind, BigDecimal priceM, BigDecimal priceL, BigDecimal priceBottle) { }
+
+    /**
      * 冰量表（060）：amounts＝各溫度冰量一杯的液體總量（毫升，061；key 是 HOT、WARM…EXTRA；null 或沒給＝照配方份數）。
      * 加料每份扣多少在加料主檔（ToppingRow.liquidDeduct）。
      */

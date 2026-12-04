@@ -66,7 +66,8 @@ public class DailyShiftService {
             throw ApiException.conflict("關班人員目前不在班，請選擇在班人員或先打卡上班");
         var shift = shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow();
         var sales = repo.one("""
-            SELECT COALESCE(SUM(i.qty*i.unit_price),0) AS revenue, COALESCE(SUM(i.qty),0) AS cups
+            SELECT COALESCE(SUM(i.qty*i.unit_price),0) AS revenue,
+                COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END),0) AS cups
             FROM order_item i JOIN pos_order o ON o.order_id=i.order_id
             WHERE o.store_id=? AND o.business_date=? AND i.status NOT IN ('CANCELLED','WASTED')
             """, storeId, date);
@@ -173,7 +174,8 @@ public class DailyShiftService {
         if (locked.isEmpty() || !"OPEN".equals(locked.getFirst().get("status"))) return false;
         var shift = shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow();
         var sales = repo.one("""
-            SELECT COALESCE(SUM(i.qty*i.unit_price),0) AS revenue, COALESCE(SUM(i.qty),0) AS cups
+            SELECT COALESCE(SUM(i.qty*i.unit_price),0) AS revenue,
+                COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END),0) AS cups
             FROM order_item i JOIN pos_order o ON o.order_id=i.order_id
             WHERE o.store_id=? AND o.business_date=? AND i.status NOT IN ('CANCELLED','WASTED')
             """, storeId, date);

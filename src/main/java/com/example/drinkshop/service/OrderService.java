@@ -100,7 +100,11 @@ public class OrderService {
             var product=repo.product(item.productId());
             // 售完是各店自己的（052、063）
             if (sale.productSelfStopped(store.id(),item.productId())) throw ApiException.conflict("「"+product.get("name")+"」已售完");
-            rules.validate(item,product);
+            // 非飲料商品（073，購物袋等）：不套用飲品的冷熱、甜度、加料規則，也不能加料或客製
+            if ("GOODS".equals(product.get("kind"))) {
+                if (!item.toppingIds().isEmpty() || !item.optionIds().isEmpty())
+                    throw ApiException.bad("「"+product.get("name")+"」不是飲料，不能加料或客製");
+            } else rules.validate(item,product);
             // 原料或半成品售完（028）：用到它的飲品一起售完
             var stopped=sale.stoppedMaterialsOfProduct(store.id(),item.productId());
             if (!stopped.isEmpty()) throw ApiException.conflict("「"+product.get("name")+"」已售完（"+String.join("、",stopped)+" 售完）");

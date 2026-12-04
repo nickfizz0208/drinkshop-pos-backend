@@ -134,6 +134,40 @@ public class HqMenuService {
         return new ProductStateRow(productId, !active);
     }
 
+    // ---------------- 飲品售價 ----------------
+
+    @Transactional(readOnly = true)
+    public ProductPricesRow productPrices(long productId) {
+        var rows = jdbc.queryForList("SELECT product_id, name, kind, price_m, price_l, price_bottle FROM product WHERE product_id = ?", productId);
+        if (rows.isEmpty()) throw ApiException.missing("找不到這個飲品");
+        var r = rows.getFirst();
+        return new ProductPricesRow(productId, (String) r.get("name"), String.valueOf(r.get("kind")),
+            price(r.get("price_m")), price(r.get("price_l")), price(r.get("price_bottle")));
+    }
+
+    /** 改售價：只影響之後的新訂單（舊訂單存的是當時的售價）。三個都空＝這杯飲品沒有任何容量可以賣，擋下。 */
+    @Transactional
+    public ProductPricesRow setProductPrices(long productId, ProductPrices request) {
+        if (request.priceM() == null && request.priceL() == null && request.priceBottle() == null)
+            throw ApiException.bad("至少要有一種容量的售價（中杯、大杯或瓶裝）");
+        // 非飲料商品（073）：購物袋依限塑規定不得免費提供，售價至少 1 元
+        var kind = jdbc.queryForList("SELECT kind FROM product WHERE product_id = ?", String.class, productId);
+        if (!kind.isEmpty() && "GOODS".equals(kind.getFirst())) {
+            for (var p : new java.math.BigDecimal[]{request.priceM(), request.priceL(), request.priceBottle()})
+                if (p != null && p.signum() <= 0) throw ApiException.bad("商品（例如購物袋）不得免費提供，售價至少 1 元");
+        }
+        if (jdbc.update("UPDATE product SET price_m = ?, price_l = ?, price_bottle = ? WHERE product_id = ?",
+                request.priceM(), request.priceL(), request.priceBottle(), productId) == 0)
+            throw ApiException.missing("找不到這個飲品");
+        return productPrices(productId);
+    }
+
+    /** 資料庫的 DECIMAL(10,2) 轉成整數元顯示（150.00 → 150）；空的照舊是 null。 */
+    private static java.math.BigDecimal price(Object value) {
+        if (value == null) return null;
+        return new java.math.BigDecimal(value.toString()).stripTrailingZeros().setScale(0, java.math.RoundingMode.HALF_UP);
+    }
+
     // ---------------- 冰量表（060） ----------------
 
     private static final java.math.BigDecimal MAX_LIQUID = new java.math.BigDecimal("99999999.999");

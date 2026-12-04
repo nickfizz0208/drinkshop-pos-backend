@@ -55,7 +55,9 @@ public class HqDetailService {
             filterArgs.addAll(storeIds);
         }
         String from_ = " FROM pos_order o JOIN order_item i ON i.order_id = o.order_id LEFT JOIN product p ON p.product_id = i.product_id"
-            + " WHERE o.business_date BETWEEN ? AND ?" + filter;
+            + " WHERE o.business_date BETWEEN ? AND ?" + filter
+            // 非飲料商品（073，購物袋等）不算杯數、不進飲品分析
+            + " AND COALESCE(p.kind, 'DRINK') = 'DRINK'";
 
         // 1. 飲品 × 杯型 × 冷熱 × 甜度
         Map<Long, Acc> products = new LinkedHashMap<>();

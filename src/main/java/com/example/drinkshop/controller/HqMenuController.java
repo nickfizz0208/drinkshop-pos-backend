@@ -47,6 +47,17 @@ public class HqMenuController {
         return menu.setProductActive(id, request.active());
     }
 
+    /** 飲品售價：總部飲品頁顯示與修改（中杯、大杯、瓶裝；空的＝不賣）。 */
+    @GetMapping("/products/{id}/prices")
+    public ProductPricesRow productPrices(@PathVariable("id") long id) {
+        return menu.productPrices(id);
+    }
+
+    @PutMapping("/products/{id}/prices")
+    public ProductPricesRow setProductPrices(@PathVariable("id") long id, @Valid @RequestBody ProductPrices request) {
+        return menu.setProductPrices(id, request);
+    }
+
     @PutMapping("/products/{id}/liquid")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void setProductLiquid(@PathVariable("id") long id, @Valid @RequestBody ProductLiquid request) {

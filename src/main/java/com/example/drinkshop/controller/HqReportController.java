@@ -134,8 +134,8 @@ public class HqReportController {
                 """
                         SELECT COALESCE(SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') THEN i.qty * i.unit_price ELSE 0 END), 0) AS revenue,
                                COUNT(DISTINCT CASE WHEN o.status != 'CANCELLED' THEN o.order_id END) AS order_count,
-                               COALESCE(SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') THEN i.qty ELSE 0 END), 0) AS total_cups,
-                               COALESCE(SUM(CASE WHEN i.status = 'WASTED' THEN i.qty ELSE 0 END), 0) AS wasted_cups
+                               COALESCE(SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') AND NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END), 0) AS total_cups,
+                               COALESCE(SUM(CASE WHEN i.status = 'WASTED' AND NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END), 0) AS wasted_cups
                         FROM pos_order o
                         LEFT JOIN order_item i ON i.order_id = o.order_id
                         WHERE"""
@@ -159,7 +159,7 @@ public class HqReportController {
             trend = jdbc.queryForList("""
                     SELECT CONCAT(LPAD(HOUR(o.created_at), 2, '0'), ':00') AS label,
                            COALESCE(SUM(i.qty * i.unit_price), 0) AS revenue,
-                           COALESCE(SUM(i.qty), 0) AS cups
+                           COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END), 0) AS cups
                     FROM pos_order o
                     JOIN order_item i ON i.order_id = o.order_id
                     WHERE o.business_date BETWEEN ? AND ?
@@ -175,7 +175,7 @@ public class HqReportController {
             trend = jdbc.queryForList("SELECT DATE_FORMAT(o.business_date, '" + dayFormat + "') AS label," + """
 
                            COALESCE(SUM(i.qty * i.unit_price), 0) AS revenue,
-                           COALESCE(SUM(i.qty), 0) AS cups
+                           COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END), 0) AS cups
                     FROM pos_order o
                     JOIN order_item i ON i.order_id = o.order_id
                     WHERE o.business_date BETWEEN ? AND ?
@@ -197,6 +197,7 @@ public class HqReportController {
                         WHERE""" + " " + orderDateCondition + " \n" + """
                           AND o.status != 'CANCELLED'
                           AND i.status NOT IN ('CANCELLED', 'WASTED')
+                          AND NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS')
                         GROUP BY i.product_name
                         ORDER BY revenue DESC, cups DESC
                         LIMIT 15
@@ -220,8 +221,8 @@ public class HqReportController {
                             SELECT o.store_id,
                                    SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') THEN i.qty * i.unit_price ELSE 0 END) AS revenue,
                                    COUNT(DISTINCT CASE WHEN o.status != 'CANCELLED' THEN o.order_id END) AS order_count,
-                                   SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') THEN i.qty ELSE 0 END) AS total_cups,
-                                   SUM(CASE WHEN i.status = 'WASTED' THEN i.qty ELSE 0 END) AS wasted_cups
+                                   SUM(CASE WHEN i.status NOT IN ('CANCELLED', 'WASTED') AND NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END) AS total_cups,
+                                   SUM(CASE WHEN i.status = 'WASTED' AND NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = i.product_id AND kp.kind = 'GOODS') THEN i.qty ELSE 0 END) AS wasted_cups
                             FROM pos_order o
                             LEFT JOIN order_item i ON i.order_id = o.order_id
                             WHERE\s""" + salesDate + """

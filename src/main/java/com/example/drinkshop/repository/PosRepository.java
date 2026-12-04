@@ -50,7 +50,9 @@ public class PosRepository {
     public List<Map<String,Object>> rules() { return rows("SELECT * FROM conflict_rule WHERE enabled=TRUE ORDER BY rule_id"); }
     public Map<String,Object> order(long id) { return one("SELECT * FROM pos_order WHERE order_id=?", id); }
     public List<Map<String,Object>> items(long orderId) {
-        return rows("SELECT * FROM order_item WHERE order_id=? ORDER BY item_id", orderId);
+        // kind（073）：DRINK 飲料、GOODS 非飲料商品（購物袋等）；舊資料、已刪除的商品當作飲料
+        return rows("SELECT oi.*, COALESCE((SELECT p.kind FROM product p WHERE p.product_id=oi.product_id),'DRINK') AS kind"
+            + " FROM order_item oi WHERE oi.order_id=? ORDER BY oi.item_id", orderId);
     }
     // 組成「訂單主檔 → 多筆明細 → 每筆多種加料」；移除內部快照與檔案路徑。
     public Map<String,Object> detail(long id) {
@@ -97,7 +99,9 @@ public class PosRepository {
         if (orders.isEmpty()) return orders;
         var ids = orders.stream().map(o -> o.get("order_id")).toList();
         String in = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
-        var items = rows("SELECT item_id,order_id,product_name,size,temp_ice,sugar,qty,status,note FROM order_item WHERE order_id IN ("+in+") ORDER BY item_id", ids.toArray());
+        // 製作區只看飲料：非飲料商品（073，購物袋等）不列
+        var items = rows("SELECT item_id,order_id,product_name,size,temp_ice,sugar,qty,status,note FROM order_item WHERE order_id IN ("+in+")"
+            + " AND NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = order_item.product_id AND kp.kind = 'GOODS') ORDER BY item_id", ids.toArray());
         var toppings = rows("""
             SELECT t.item_id,t.topping_name,t.qty FROM order_item_topping t JOIN order_item i ON i.item_id=t.item_id
             WHERE i.order_id IN (%s) ORDER BY t.topping_id

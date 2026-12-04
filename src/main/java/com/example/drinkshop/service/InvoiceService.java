@@ -87,7 +87,7 @@ public class InvoiceService {
             if ("CANCELLED".equals(status) || "WASTED".equals(status)) continue;
             var line = new LinkedHashMap<String, Object>();
             line.put("name", item.get("product_name"));
-            line.put("size", item.get("size"));
+            if (!"GOODS".equals(item.get("kind"))) line.put("size", item.get("size")); // 商品（購物袋等）沒有杯型
             line.put("qty", ((Number) item.get("qty")).intValue());
             line.put("unit_price", Money.from(item, "unit_price").setScale(0, RoundingMode.HALF_UP).intValue());
             lines.add(line);
