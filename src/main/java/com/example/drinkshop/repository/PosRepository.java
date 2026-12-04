@@ -16,6 +16,9 @@ import java.util.*;
 public class PosRepository {
     private final JdbcTemplate jdbc;
     public PosRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    /** 讀發票的品項快照（072）用。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper json;
 
     // rows 查多筆；one 查一筆且找不到就回 404；update 用於新增／修改／刪除。
     public List<Map<String,Object>> rows(String sql, Object... args) { return jdbc.queryForList(sql, args); }
@@ -67,7 +70,61 @@ public class PosRepository {
             item.put("options", rows("SELECT order_option_id,option_id,option_name,qty FROM order_item_option WHERE item_id=? ORDER BY order_option_id",item.get("item_id")));
         }
         order.put("items", items);
+        // 模擬電子發票（072）：這張訂單所有的發票，新的在前；第一張 status＝ISSUED 的就是目前有效的那張
+        var invoices = rows("SELECT * FROM invoice WHERE order_id=? ORDER BY invoice_id DESC", id);
+        for (var invoice : invoices) invoice.put("items_json", readJson(invoice.get("items_json")));
+        order.put("invoices", invoices);
         return order;
+    }
+    /** JSON 欄位：驅動可能回字串或位元組，H2 可能外面再包一層字串（同 RuleService.parse）。 */
+    private Object readJson(Object value) {
+        if (value == null) return null;
+        try {
+            String text = value instanceof byte[] bytes ? new String(bytes, java.nio.charset.StandardCharsets.UTF_8) : value.toString();
+            var node = json.readTree(text);
+            return node.isTextual() ? json.readTree(node.asText()) : node;
+        } catch (Exception ex) { throw ApiException.conflict("資料庫中的發票品項格式錯誤"); }
+    }
+    /**
+     * 製作區畫面（071）：這間店這一天最近 limit 張訂單，每張帶明細、加料、客製選項。
+     * 不用 detail() 一張一張查：固定 4 次查詢，平板每幾秒重抓一次也不會拖慢資料庫。
+     */
+    public List<Map<String,Object>> board(long storeId, java.time.LocalDate date, int limit) {
+        var orders = rows("""
+            SELECT order_id,pickup_no,source,status,payment_status,note,created_at,updated_at
+            FROM pos_order WHERE store_id=? AND business_date=? ORDER BY order_id DESC LIMIT ?
+            """, storeId, date, limit);
+        if (orders.isEmpty()) return orders;
+        var ids = orders.stream().map(o -> o.get("order_id")).toList();
+        String in = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        var items = rows("SELECT item_id,order_id,product_name,size,temp_ice,sugar,qty,status,note FROM order_item WHERE order_id IN ("+in+") ORDER BY item_id", ids.toArray());
+        var toppings = rows("""
+            SELECT t.item_id,t.topping_name,t.qty FROM order_item_topping t JOIN order_item i ON i.item_id=t.item_id
+            WHERE i.order_id IN (%s) ORDER BY t.topping_id
+            """.formatted(in), ids.toArray());
+        var options = rows("""
+            SELECT o.item_id,o.option_name,o.qty FROM order_item_option o JOIN order_item i ON i.item_id=o.item_id
+            WHERE i.order_id IN (%s) ORDER BY o.order_option_id
+            """.formatted(in), ids.toArray());
+        // 各表的編號欄位型別可能不同（Integer／Long），一律轉成 long 當鍵才對得上
+        var itemsByOrder = new LinkedHashMap<Long, List<Map<String,Object>>>();
+        var byItem = new LinkedHashMap<Long, Map<String,Object>>();
+        for (var item : items) {
+            item.put("toppings", new java.util.ArrayList<Map<String,Object>>());
+            item.put("options", new java.util.ArrayList<Map<String,Object>>());
+            byItem.put(number(item,"item_id"), item);
+            itemsByOrder.computeIfAbsent(number(item,"order_id"), k -> new java.util.ArrayList<>()).add(item);
+        }
+        for (var t : toppings) addTo(byItem.get(number(t,"item_id")), "toppings", t);
+        for (var o : options) addTo(byItem.get(number(o,"item_id")), "options", o);
+        for (var order : orders) order.put("items", itemsByOrder.getOrDefault(number(order,"order_id"), List.of()));
+        return orders;
+    }
+    @SuppressWarnings("unchecked")
+    private static void addTo(Map<String,Object> item, String key, Map<String,Object> row) {
+        if (item == null) return;
+        row.remove("item_id");
+        ((List<Map<String,Object>>) item.get(key)).add(row);
     }
     public boolean hasPhoto(long orderId, long itemId) {
         return one("SELECT photo_path FROM order_item WHERE order_id=? AND item_id=?", orderId,itemId).get("photo_path") != null;

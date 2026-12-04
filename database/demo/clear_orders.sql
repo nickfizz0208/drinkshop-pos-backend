@@ -3,6 +3,7 @@
 -- 由資料庫負責人在 MySQL Workbench 開啟整份檔案執行。
 --
 -- 會刪除（所有分店、所有日期）：
+--   invoice             模擬電子發票（072）；先刪，因為它指向訂單
 --   order_item_option   每杯選的客製選項
 --   order_item_topping  每杯的加料
 --   order_item          訂單品項（每一杯）
@@ -28,6 +29,13 @@ GROUP BY s.store_id, s.code, s.name
 ORDER BY s.store_id;
 
 START TRANSACTION;
+
+-- 072 之前的資料庫沒有 invoice 表：這段就略過
+SET @has_invoice := (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'invoice');
+SET @sql := IF(@has_invoice > 0, 'UPDATE invoice SET replaced_by = NULL', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @sql := IF(@has_invoice > 0, 'DELETE FROM invoice', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 DELETE FROM order_item_option;
 DELETE FROM order_item_topping;

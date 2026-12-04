@@ -34,6 +34,9 @@ public class OrderService {
     @org.springframework.beans.factory.annotation.Autowired
     private BusinessDay days;
     private final CashierService cashiers;
+    /** 模擬電子發票（072）：結帳、收款、取消之後讓發票跟實收金額一致。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private InvoiceService invoices;
     /**
      * 結帳就完成（不經過待製作、製作中、待取餐）：已收款的新訂單直接是 PICKED_UP（畫面顯示「已完成」）；
      * 未收款的停在 PENDING（未完成），收款後才完成。取消一律轉 CANCELLED（不記飲品損耗，損耗走原料報廢回報），已完成的也能取消退款。
@@ -80,6 +83,7 @@ public class OrderService {
         if (request.unpaid() && (request.payment()!=null || request.receivedCash()!=null))
             throw ApiException.bad("稍後收款的訂單不能填付款方式或實收現金");
         if (!request.unpaid() && request.payment()==null) throw ApiException.bad("請選擇付款方式");
+        InvoiceService.normalize(request.invoice()); // 統編、載具、捐贈的組合不對就先擋下，不建單
         LocalDate date=days.today(store.id());
         lockShift(store.id(),date);
         // 同營業日的訂單異動先鎖開班資料，依序處理；等鎖期間可能已建單，所以再查一次。
@@ -149,17 +153,20 @@ public class OrderService {
         // 點餐和配方分開：不讀配方、不扣帳面庫存（帳面以盤點為準），也不檢查庫存夠不夠；沒有配方的飲品照樣可以點。
         // 配方只記「用了哪些材料」，沒有份量，所以每杯不計算原料成本（deducted_inventory_json、material_cost 留空，舊訂單保留原值）。
         LocalDateTime now=LocalDateTime.now(clock);
+        // 取餐號（071）：這間店這個營業日的下一號。上面 lockShift 已鎖住開班資料，同時送來的單會排隊，不會拿到同一號。
+        int pickupNo=((Number)repo.one("SELECT COALESCE(MAX(pickup_no),0)+1 AS next_no FROM pos_order WHERE store_id=? AND business_date=?",
+            store.id(),date).get("next_no")).intValue();
         long orderId;
         try { orderId=repo.insert("order_id", """
             INSERT INTO pos_order(store_id,order_no,business_date,member_phone,source,payment,total,received_cash,change_cash,
-                status,distance,duration,address_note,note,created_by,created_at,request_hash,payment_status,paid_amount,cashier_staff_id)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                status,distance,duration,address_note,note,created_by,created_at,request_hash,payment_status,paid_amount,cashier_staff_id,pickup_no)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,store.id(),orderNo,date,request.memberPhone(),request.source().name(),request.payment()==null?null:request.payment().name(),total,
             request.receivedCash(),request.payment()==Payment.CASH?request.receivedCash().subtract(total):null,
             initialStatus(request.unpaid()),request.distance(),request.duration(),request.addressNote(),request.note(),staff.id(),now,hash,
             request.unpaid()?"UNPAID":"PAID",request.unpaid()?Money.ZERO:total,
             // 收銀員（070）：POS 前台的單記下當下的收銀員（沒設定或已下班就是空的）
-            "POS".equals(staff.level())?cashiers.current(store.id(),date):null);
+            "POS".equals(staff.level())?cashiers.current(store.id(),date):null,pickupNo);
         } catch (org.springframework.dao.DuplicateKeyException sameRequest) {
             // 同一個 requestId 的重送剛好同時進來、另一筆已先寫入：回傳那一張，不建第二張
             existing=repo.rows("SELECT * FROM pos_order WHERE order_no=?",orderNo);
@@ -181,6 +188,8 @@ public class OrderService {
             for(var option:line.options()) repo.update("INSERT INTO order_item_option(item_id,option_id,option_name,qty) VALUES (?,?,?,?)",
                 itemId,option.get("option_id"),option.get("name"),option.get("qty"));
         }
+        // 已收款就開發票（072）；稍後收款的單等收款時才開
+        if (!request.unpaid()) invoices.sync(orderId,request.invoice(),null,staff.id());
         return repo.detail(orderId);
     }
 
@@ -227,6 +236,7 @@ public class OrderService {
             throw ApiException.conflict("此訂單已收款，請重新整理確認，不能重複收款");
         }
         if("CANCELLED".equals(order.get("status"))) throw ApiException.conflict("已取消的訂單不能收款");
+        InvoiceService.normalize(request.invoice());
         BigDecimal amount=Money.from(order,"total"),cash=request.receivedCash();
         if(request.payment()==Payment.CASH) {
             if(cash==null || Money.checked(cash).compareTo(amount)<0) throw ApiException.bad("實收現金不足");
@@ -235,6 +245,7 @@ public class OrderService {
             request.payment().name(),amount,cash,cash==null?null:cash.subtract(amount),LocalDateTime.now(clock),id);
         // 結帳就完成：收到錢這張就完成了
         if (completeOnCheckout) markCompleted(id);
+        invoices.sync(id,request.invoice(),null,staff.id()); // 收到錢才開發票（072）
         return repo.detail(id);
     }
     /** 新訂單的狀態：結帳就完成時，已收款的直接完成（PICKED_UP），未收款的 PENDING；舊流程一律 PENDING。 */
@@ -360,6 +371,8 @@ public class OrderService {
             remaining=remaining.subtract(portion);
         }
         refresh(orderId);
+        // 金額變了：作廢原發票，照剩下的品項重開（072）
+        invoices.sync(orderId,null,request.reason(),staff.id());
         return repo.detail(orderId);
     }
     /** 新報廢入口只接受製作中／待取餐；預設不退款，退款必須明確傳入。 */

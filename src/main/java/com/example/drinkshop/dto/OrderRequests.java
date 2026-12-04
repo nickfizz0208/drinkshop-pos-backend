@@ -76,11 +76,23 @@ public final class OrderRequests {
         @jakarta.validation.constraints.Size(max=255) String addressNote,
         @jakarta.validation.constraints.Size(max=255) String note,
         @NotEmpty @jakarta.validation.constraints.Size(max=100) List<@NotNull @Valid Item> items,
-        boolean unpaid) {
+        boolean unpaid,
+        @Valid InvoiceInfo invoice) {
         public Create(UUID id,Source source,Payment payment,String phone,BigDecimal cash,BigDecimal distance,Integer duration,String address,String note,List<Item> items) {
-            this(id,source,payment,phone,cash,distance,duration,address,note,items,false);
+            this(id,source,payment,phone,cash,distance,duration,address,note,items,false,null);
+        }
+        public Create(UUID id,Source source,Payment payment,String phone,BigDecimal cash,BigDecimal distance,Integer duration,String address,String note,List<Item> items,boolean unpaid) {
+            this(id,source,payment,phone,cash,distance,duration,address,note,items,unpaid,null);
         }
     }
+    /**
+     * 發票（072，模擬）：結帳或稍後收款時一起送。都沒填＝印紙本證明聯。
+     * buyerBan：買方統編 8 碼；carrier：手機條碼載具（/ 開頭共 8 碼）；donateCode：捐贈碼 3～7 碼。
+     * 載具和捐贈不能同時用；打統編不能捐贈。沒送這一段（舊前端）也照樣開紙本。
+     */
+    public record InvoiceInfo(@Pattern(regexp="\\d{8}",message="統編要 8 位數字") String buyerBan,
+        @Pattern(regexp="/[0-9A-Z.+-]{7}",message="手機條碼格式不對（/ 開頭共 8 碼）") String carrier,
+        @Pattern(regexp="\\d{3,7}",message="捐贈碼要 3～7 位數字") String donateCode) {}
     // managerUsername／managerPin 是舊版相容欄位，目前取消不以 PIN 授權。
     // refundAmount 為人工實際退還金額；未傳時由 Service 算可退上限。
     public record Cancel(@NotBlank @jakarta.validation.constraints.Size(max=255) String reason,
@@ -90,6 +102,9 @@ public final class OrderRequests {
         public Cancel(String reason,String manager,String pin) { this(reason,manager,pin,null); }
     }
     public record Collect(@NotNull Payment payment,
-        @DecimalMin("0") @Digits(integer=8,fraction=2) BigDecimal receivedCash) {}
+        @DecimalMin("0") @Digits(integer=8,fraction=2) BigDecimal receivedCash,
+        @Valid InvoiceInfo invoice) {
+        public Collect(Payment payment,BigDecimal receivedCash) { this(payment,receivedCash,null); }
+    }
     public record ChangeStatus(@NotNull ItemStatus status) {}
 }

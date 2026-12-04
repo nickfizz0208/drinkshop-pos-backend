@@ -95,10 +95,15 @@ public class PosController {
     // 依營業日查全部訂單；待處理／待取餐／當日紀錄的顯示篩選由前端負責。
     @GetMapping("/orders")
     List<Map<String,Object>> list(@RequestParam(name = "date", required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate date) {
-        return repo.rows("SELECT order_id,order_no,business_date,source,payment,payment_status,paid_amount,refunded_amount,total,status,created_at,"
+        return repo.rows("SELECT order_id,order_no,pickup_no,business_date,source,payment,payment_status,paid_amount,refunded_amount,total,status,created_at,"
             +"(SELECT c.name FROM staff_account c WHERE c.staff_id=pos_order.cashier_staff_id) AS cashier_name"
             +" FROM pos_order WHERE store_id=? AND business_date=? ORDER BY order_id DESC",
             stores.id(),date==null?days.today(stores.id()):date);
+    }
+    // 製作區畫面（071）：今天最近的訂單和每杯的甜度冰量，新的在前。只讀，不改訂單狀態；取消的單、取消的杯也回傳，畫面會劃掉。
+    @GetMapping("/orders/board")
+    List<Map<String,Object>> board(@RequestParam(name = "limit", defaultValue = "24") int limit) {
+        return repo.board(stores.id(),days.today(stores.id()),Math.max(1,Math.min(limit,60)));
     }
     @GetMapping("/orders/{id}")
     Map<String,Object> detail(@PathVariable("id") long id) { orders.requireOrderOfStore(id); return repo.detail(id); }

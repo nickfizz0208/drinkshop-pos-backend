@@ -49,11 +49,20 @@ public class SecurityConfig {
         return new ProviderManager(provider);
     }
 
-    // 允許這兩個本機 Angular 網址跨來源呼叫；CORS 不等於登入授權。
+    /**
+     * 允許哪些前端網址跨來源呼叫；CORS 不等於登入授權，每個請求仍要帶 token。
+     * 預設是本機和區網（192.168.x.x、10.x.x.x、172.x.x.x）的 4200 埠：櫃台電腦用 npm run start:lan 開前端，
+     * 平板、手機在同一個 Wi-Fi 打 http://櫃台電腦IP:4200 就能連（前端再轉給本機後端，後端仍只聽 127.0.0.1）。
+     * 要改就在 .pos-local.properties 設 pos.cors.allowed-origin-patterns，逗號分隔，* 可代表任意字元。
+     */
+    @org.springframework.beans.factory.annotation.Value("${pos.cors.allowed-origin-patterns:"
+            + "http://localhost:4200,http://127.0.0.1:4200,http://192.168.*:4200,http://10.*:4200,http://172.*:4200}")
+    private List<String> allowedOriginPatterns;
+
     @Bean
     CorsConfigurationSource cors() {
         var cors = new CorsConfiguration();
-        cors.setAllowedOrigins(List.of("http://localhost:4200", "http://127.0.0.1:4200"));
+        cors.setAllowedOriginPatterns(allowedOriginPatterns.stream().map(String::trim).filter(p -> !p.isEmpty()).toList());
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         cors.setAllowCredentials(false);

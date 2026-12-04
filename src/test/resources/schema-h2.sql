@@ -251,6 +251,7 @@ CREATE TABLE pos_order (
   note VARCHAR(255) NULL,
   created_by BIGINT NOT NULL,
   cashier_staff_id BIGINT NULL,
+  pickup_no INT NULL,
   platform_no VARCHAR(80) NULL UNIQUE,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
@@ -259,6 +260,7 @@ CREATE TABLE pos_order (
   CONSTRAINT fk_order_member FOREIGN KEY (store_id, member_phone) REFERENCES member(store_id, phone) ON UPDATE CASCADE,
   FOREIGN KEY (created_by) REFERENCES staff_account(staff_id),
   FOREIGN KEY (cashier_staff_id) REFERENCES staff_account(staff_id),
+  CONSTRAINT uq_order_pickup_no UNIQUE (store_id, business_date, pickup_no),
   INDEX idx_order_date_payment (store_id, business_date, payment),
   CHECK (total >= 0 AND delivery_fee >= 0),
   CHECK (distance IS NULL OR distance >= 0),
@@ -728,3 +730,45 @@ CREATE TABLE inventory_movement (
   CONSTRAINT chk_movement_math CHECK (book_after = book_before + qty_change)
 );
 CREATE INDEX idx_movement_item ON inventory_movement (store_id, inventory_id, created_at);
+
+-- 072：模擬電子發票
+CREATE TABLE invoice_counter (
+  track CHAR(2) PRIMARY KEY,
+  next_no INT NOT NULL,
+  CONSTRAINT chk_invoice_counter_no CHECK (next_no > 0)
+);
+CREATE TABLE invoice (
+  invoice_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  store_id BIGINT NOT NULL,
+  order_id BIGINT NOT NULL,
+  invoice_no CHAR(10) NOT NULL,
+  period CHAR(5) NOT NULL,
+  random_code CHAR(4) NOT NULL,
+  issued_at DATETIME(6) NOT NULL,
+  amount INT NOT NULL,
+  sales_amount INT NOT NULL,
+  tax_amount INT NOT NULL,
+  seller_ban CHAR(8) NOT NULL,
+  buyer_ban CHAR(8) NULL,
+  carrier VARCHAR(8) NULL,
+  donate_code VARCHAR(7) NULL,
+  printed BOOLEAN NOT NULL,
+  items_json JSON NOT NULL,
+  status VARCHAR(8) NOT NULL DEFAULT 'ISSUED',
+  issued_by BIGINT NOT NULL,
+  voided_at DATETIME(6) NULL,
+  void_reason VARCHAR(255) NULL,
+  voided_by BIGINT NULL,
+  replaced_by BIGINT NULL,
+  CONSTRAINT uq_invoice_no UNIQUE (invoice_no),
+  CONSTRAINT fk_invoice_store FOREIGN KEY (store_id) REFERENCES store (store_id),
+  CONSTRAINT fk_invoice_order FOREIGN KEY (order_id) REFERENCES pos_order (order_id),
+  CONSTRAINT fk_invoice_issued_by FOREIGN KEY (issued_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_invoice_voided_by FOREIGN KEY (voided_by) REFERENCES staff_account (staff_id),
+  CONSTRAINT fk_invoice_replaced_by FOREIGN KEY (replaced_by) REFERENCES invoice (invoice_id),
+  CONSTRAINT chk_invoice_status CHECK (status IN ('ISSUED', 'VOID')),
+  CONSTRAINT chk_invoice_amount CHECK (amount > 0 AND sales_amount + tax_amount = amount),
+  CONSTRAINT chk_invoice_void CHECK ((status = 'ISSUED' AND voided_at IS NULL) OR (status = 'VOID' AND voided_at IS NOT NULL)),
+  CONSTRAINT chk_invoice_buyer CHECK (NOT (donate_code IS NOT NULL AND (carrier IS NOT NULL OR buyer_ban IS NOT NULL)))
+);
+CREATE INDEX idx_invoice_order ON invoice (order_id);
