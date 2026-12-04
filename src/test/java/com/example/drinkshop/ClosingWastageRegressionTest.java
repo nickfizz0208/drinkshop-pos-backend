@@ -380,7 +380,7 @@ public class ClosingWastageRegressionTest {
     @org.junit.jupiter.api.RepeatedTest(3)
     void concurrentInventoryDeductionsDoNotOverwriteEachOther() throws Exception {
         jdbc.update("UPDATE store_inventory SET book_qty=3 WHERE store_id=1 AND inventory_id=1");
-        runTwoDeductions(() -> inventoryService.deductStock(1L,1L,new BigDecimal("2")));
+        runTwoDeductions(() -> inventoryService.deductStock(1L,1L,new BigDecimal("2"),10L));
     }
 
     private void runTwoDeductions(java.lang.Runnable operation) throws Exception {

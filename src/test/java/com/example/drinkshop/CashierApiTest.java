@@ -97,4 +97,20 @@ class CashierApiTest {
         // 只有 POS 前台能設定
         send("k_back",post("/api/daily-shifts/cashier"),"{\"staffId\":82,\"pin\":\"2468\"}").andExpect(status().isForbidden());
     }
+
+    @Test
+    void browserReservationPayloadIsUnpaidAndNoteSurvivesReadback() throws Exception {
+        String note = "[預約 2026-10-29 00:20]";
+        String request = """
+            {"requestId":"%s","source":"DINE_IN","payment":null,"unpaid":true,"note":"%s",
+             "items":[{"productId":1,"size":"M","tempIce":"LESS","sugar":"S5","qty":1,"toppingIds":[],"optionIds":[]}]}
+            """.formatted(UUID.randomUUID(),note);
+        send("k_back",post("/api/orders"),request).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andExpect(jsonPath("$.payment_status").value("UNPAID"))
+            .andExpect(jsonPath("$.note").value(note));
+        long orderId=jdbc.queryForObject("SELECT MAX(order_id) FROM pos_order",Long.class);
+        mvc.perform(get("/api/orders/"+orderId).with(login("k_front",PASSWORD))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.note").value(note));
+    }
 }

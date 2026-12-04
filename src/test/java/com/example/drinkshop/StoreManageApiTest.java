@@ -40,7 +40,7 @@ class StoreManageApiTest {
     @BeforeEach
     void setup() {
         jdbc.execute("DROP ALL OBJECTS");
-        new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql"),new ClassPathResource("data-h2.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("schema-h2.sql")).execute(dataSource);
         jdbc.update("INSERT INTO store(store_id,code,name) VALUES (2,'TS','測試店')");
         add(1,90,"m_mgr","店長","MANAGER"); add(1,91,"m_staff","店員小王","STAFF"); add(1,92,"m_new","新進小李","TRAINEE");
         add(1,93,"m_front","POS 前台","POS"); add(2,94,"m_mgr2","別店店長","MANAGER"); add(2,95,"m_other","別店店員","STAFF");
@@ -104,8 +104,8 @@ class StoreManageApiTest {
         assertTrue(jdbc.queryForObject("SELECT COUNT(*) FROM store_audit_log WHERE store_id=1",Integer.class) >= 6);
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM store_audit_log WHERE detail LIKE '%newpass99%' OR detail LIKE '%abc12345%'",Integer.class));
         // 別人不能用
-        for (String user : new String[]{"m_staff","m_front"})
-            mvc.perform(get("/api/store-manage/staff").with(login(user,PASSWORD))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/store-manage/staff").with(login("m_staff",PASSWORD))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/store-manage/staff").with(login("m_front","front2026a"))).andExpect(status().isForbidden());
     }
 
     @Test

@@ -70,7 +70,7 @@ class PrepBatchApiTest {
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.prepName").value("茶凍"))
             .andExpect(jsonPath("$.madeByName").value("店員小華"))
-            .andExpect(jsonPath("$.recordedByName").value("門市 POS"))
+            .andExpect(jsonPath("$.recordedByName").value("門市 POS 後台"))
             .andExpect(jsonPath("$.businessDate").value("2026-11-23"))
             .andExpect(jsonPath("$.madeAt").value("2026-11-23T11:00"))
             .andExpect(jsonPath("$.note").value("新茶葉"));
@@ -107,7 +107,7 @@ class PrepBatchApiTest {
                 .content("{\"prepId\":1,\"qty\":1.5,\"wastedBy\":31,\"note\":\" 放太久 \"}"))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.wastedByName").value("店員小華"))
-            .andExpect(jsonPath("$.recordedByName").value("門市 POS"))
+            .andExpect(jsonPath("$.recordedByName").value("門市 POS 後台"))
             .andExpect(jsonPath("$.note").value("放太久"));
         mvc.perform(get("/api/prep-batches").with(login("p_manager",PASSWORD)))
             .andExpect(jsonPath("$.rows.length()").value(2))
