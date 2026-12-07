@@ -33,7 +33,7 @@ public class RuleService {
         if (item.tempIce().hotOrWarm() && !PosRepository.flag(product,"hot_allowed")) throw ApiException.bad("此飲料不提供溫熱飲");
         // 一杯的加料最多 5 份（040，全部加料的份數加起來）；每種加料自己的上限 topping.max_qty 在 OrderService 檢查
         if (item.toppingIds().size()>com.example.drinkshop.dto.OrderRequests.MAX_TOPPINGS_PER_CUP)
-            throw ApiException.bad("一杯最多加 "+com.example.drinkshop.dto.OrderRequests.MAX_TOPPINGS_PER_CUP+" 份加料");
+            throw ApiException.bad("每杯最多可加 "+com.example.drinkshop.dto.OrderRequests.MAX_TOPPINGS_PER_CUP+" 份加料");
         // condition_json 決定何時套用；action_json 決定禁止、固定、上限或互斥的內容。
         // AUTO_ADJUST 在後端是檢查固定值是否正確，不會偷偷替前端改掉送單內容。
         for (var row:repo.rules()) {

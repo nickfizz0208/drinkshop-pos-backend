@@ -40,8 +40,8 @@ public class HqDetailService {
         if (start.isAfter(end)) throw ApiException.bad("開始日期不能晚於結束日期");
         long days = ChronoUnit.DAYS.between(start, end) + 1;
         if (days > MAX_DAYS) throw ApiException.bad("一次最多查詢 " + MAX_DAYS + " 天");
-        if (source != null && !source.isBlank() && !SOURCES.contains(source)) throw ApiException.bad("沒有這種訂單來源：" + source);
-        if (size != null && !size.isBlank() && !SIZES.contains(size)) throw ApiException.bad("沒有這種杯型：" + size);
+        if (source != null && !source.isBlank() && !SOURCES.contains(source)) throw ApiException.bad("無此訂單來源：" + source);
+        if (size != null && !size.isBlank() && !SIZES.contains(size)) throw ApiException.bad("無此杯型：" + size);
         LocalDate prevEnd = start.minusDays(1), prevStart = prevEnd.minusDays(days - 1);
 
         // 篩選條件（三段查詢共用）

@@ -231,7 +231,7 @@ public class NewModulesIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(openReq)))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("今天已經開班，不可重複開班"));
+                .andExpect(jsonPath("$.message").value("今日已開班，不可重複開班"));
 
         // 2. 查詢班次
         mockMvc.perform(get("/api/daily-shifts/" + testDate)
@@ -253,7 +253,7 @@ public class NewModulesIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(closeReq)))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("關班人員目前不在班，請選擇在班人員或先打卡上班"));
+                .andExpect(jsonPath("$.message").value("所選關班人員目前不在班，請選擇在班人員，或先完成上班打卡"));
         // 員工 11 打卡在班後即可關班
         insertClockIn(testDate, LocalDateTime.now(clock).minusHours(1));
         mockMvc.perform(post("/api/daily-shifts/close")
@@ -270,13 +270,13 @@ public class NewModulesIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(closeReq)))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("今天已經關班，不可重複關班"));
+                .andExpect(jsonPath("$.message").value("今日已關班，不可重複關班"));
         mockMvc.perform(post("/api/daily-shifts/close")
                         .with(login(TEST_USER, TEST_PASS))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(new CloseShiftRequest(testDate.plusDays(9), new BigDecimal("0"), null, 11L))))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("今天還沒開班，不能關班"));
+                .andExpect(jsonPath("$.message").value("今日尚未開班，無法關班"));
     }
 
     @Test
@@ -287,7 +287,7 @@ public class NewModulesIntegrationTest {
         mockMvc.perform(post("/api/daily-shifts/reopen").with(login(TEST_USER, TEST_PASS))
                         .contentType(MediaType.APPLICATION_JSON).content(reopen))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("今天還沒開班，請直接開班"));
+                .andExpect(jsonPath("$.message").value("今日尚未開班，請直接執行開班"));
         mockMvc.perform(post("/api/daily-shifts/open").with(login(TEST_USER, TEST_PASS))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(new OpenShiftRequest(testDate, new BigDecimal("1500"), "[]", 11L))))
@@ -296,7 +296,7 @@ public class NewModulesIntegrationTest {
         mockMvc.perform(post("/api/daily-shifts/reopen").with(login(TEST_USER, TEST_PASS))
                         .contentType(MediaType.APPLICATION_JSON).content(reopen))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("今天還在營業中，不用重新開班"));
+                .andExpect(jsonPath("$.message").value("今日仍在營業中，無須重新開班"));
         insertClockIn(testDate, LocalDateTime.now(clock).minusHours(1));
         mockMvc.perform(post("/api/daily-shifts/close").with(login(TEST_USER, TEST_PASS))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -403,6 +403,36 @@ public class NewModulesIntegrationTest {
                 // 損耗金額只算原料報廢（飲品不計成本，021）：中杯紙杯 10 個 × 0.80 = 8
                 .andExpect(jsonPath("$.costComplete").value(true))
                 .andExpect(jsonPath("$.totalWastageCost").value(8.0))
-                .andExpect(jsonPath("$.rawMaterialWastages[0].reason").value("過期變質"));
+                .andExpect(jsonPath("$.rawMaterialWastages[0].reason").value("過期變質"))
+                .andExpect(jsonPath("$.rawMaterialWastages[0].fromWarehouse").value(false));
+
+        // 3. 從倉庫直接報廢（074）：沒勾的不動帳面；勾了照數量扣帳面、寫一筆 WASTAGE 異動（來源＝報廢編號）
+        long store = jdbc.queryForObject("SELECT store_id FROM staff_account WHERE username='opener'", Long.class);
+        jdbc.update("MERGE INTO store_inventory (store_id,inventory_id,book_qty) KEY (store_id,inventory_id) VALUES (?,1,50)", store);
+        mockMvc.perform(post("/api/wastages/raw-material")
+                        .with(login("opener", TEST_PASS))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"inventoryId\":1,\"wastageQty\":2,\"reason\":\"開封過期\",\"fromWarehouse\":false}"))
+                .andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals(0, new BigDecimal("50").compareTo(jdbc.queryForObject(
+                "SELECT book_qty FROM store_inventory WHERE store_id=? AND inventory_id=1", BigDecimal.class, store)));
+        mockMvc.perform(post("/api/wastages/raw-material")
+                        .with(login("opener", TEST_PASS))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"inventoryId\":1,\"wastageQty\":3,\"reason\":\"整箱過期\",\"fromWarehouse\":true}"))
+                .andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals(0, new BigDecimal("47").compareTo(jdbc.queryForObject(
+                "SELECT book_qty FROM store_inventory WHERE store_id=? AND inventory_id=1", BigDecimal.class, store)));
+        long wastageId = jdbc.queryForObject("SELECT wastage_id FROM raw_material_wastage WHERE reason='整箱過期'", Long.class);
+        org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM inventory_movement WHERE movement_type='WASTAGE'", Integer.class));
+        org.junit.jupiter.api.Assertions.assertEquals(wastageId, jdbc.queryForObject(
+                "SELECT ref_id FROM inventory_movement WHERE movement_type='WASTAGE'", Long.class));
+        org.junit.jupiter.api.Assertions.assertEquals(0, new BigDecimal("-3").compareTo(jdbc.queryForObject(
+                "SELECT qty_change FROM inventory_movement WHERE movement_type='WASTAGE'", BigDecimal.class)));
+        mockMvc.perform(get("/api/wastages/daily-summary").with(login("opener", TEST_PASS)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rawMaterialWastages[?(@.reason=='整箱過期')].fromWarehouse").value(true))
+                .andExpect(jsonPath("$.rawMaterialWastages[?(@.reason=='開封過期')].fromWarehouse").value(false));
     }
 }

@@ -150,7 +150,7 @@ public class SaleStatusService {
         total += apply(store, Kind.PREP, request.preps());
         total += apply(store, Kind.PRODUCT, request.products());
         total += apply(store, Kind.TOPPING, request.toppings());
-        if (total == 0) throw ApiException.bad("沒有要變更的項目");
+        if (total == 0) throw ApiException.bad("無須變更的項目");
         return status();
     }
 
@@ -159,7 +159,7 @@ public class SaleStatusService {
     public SaleStatus updateCategory(CategoryChange change) {
         String category = change.category() == null || change.category().isBlank() ? null : change.category().trim();
         Kind kind = change.kind() == MaterialKind.INVENTORY ? Kind.INVENTORY : Kind.PREP;
-        if (repo.setCategory(kind, change.id(), category) == 0) throw ApiException.missing("找不到這個" + kind.label + "：" + change.id());
+        if (repo.setCategory(kind, change.id(), category) == 0) throw ApiException.missing("查無此" + kind.label + "：" + change.id());
         return status();
     }
 
@@ -171,7 +171,7 @@ public class SaleStatusService {
         for (var c : changes) {
             if (!seen.add(c.id())) throw ApiException.bad(kind.label + "重複：" + c.id());
             var until = Boolean.TRUE.equals(c.todayOnly()) ? today : null;
-            if (repo.setOnSale(kind, store, c.id(), c.onSale(), until) == 0) throw ApiException.missing("找不到這個" + kind.label + "：" + c.id());
+            if (repo.setOnSale(kind, store, c.id(), c.onSale(), until) == 0) throw ApiException.missing("查無此" + kind.label + "：" + c.id());
         }
         return changes.size();
     }

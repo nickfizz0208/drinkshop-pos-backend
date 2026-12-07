@@ -68,8 +68,10 @@ class WithdrawalApiTest {
             .andExpect(jsonPath("$[0].takenByName").value("店員小王"))
             .andExpect(jsonPath("$[0].recordedByName").value("POS 後台"))
             .andExpect(jsonPath("$[0].note").value("補吧台"));
-        // 店長沒選人＝自己
-        send("w_mgr",post("/api/material-withdrawals"),"{\"lines\":[{\"inventoryId\":1,\"qty\":50}]}")
+        // 店長帳號不能登記取料（只能在 POS 後台）；後台可以選店長當拿取的人
+        send("w_mgr",post("/api/material-withdrawals"),"{\"lines\":[{\"inventoryId\":1,\"qty\":50}]}").andExpect(status().isForbidden());
+        send("w_mgr",post("/api/material-withdrawals"),"{\"staffId\":93,\"lines\":[{\"inventoryId\":1,\"qty\":50}]}").andExpect(status().isForbidden());
+        send("w_back",post("/api/material-withdrawals"),"{\"staffId\":93,\"lines\":[{\"inventoryId\":1,\"qty\":50}]}")
             .andExpect(status().isCreated()).andExpect(jsonPath("$[0].takenByName").value("店長"));
         mvc.perform(get("/api/material-withdrawals").with(login("w_back",PASSWORD))).andExpect(jsonPath("$.length()").value(3));
         // 即時帳面：登記就扣，可以扣成負數

@@ -49,7 +49,7 @@ public final class SaleStatusDtos {
 
     /** 改一項原料或半成品的分類（029）；category 空白＝未分類。 */
     public record CategoryChange(@NotNull MaterialKind kind, @NotNull @Positive Long id,
-                                 @Size(max = 20, message = "分類最多 20 個字") String category) {}
+                                 @Size(max = 20, message = "分類名稱最多 20 字") String category) {}
 
     /**
      * 一項變更：onSale = false 售完、true 恢復販售。

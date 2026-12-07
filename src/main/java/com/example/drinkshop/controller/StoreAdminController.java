@@ -47,7 +47,7 @@ public class StoreAdminController {
     @GetMapping("/geocode")
     public GeocodeResult geocode(@RequestParam("address") String address,
                                  @RequestParam(name = "city", required = false) String city) {
-        if (address == null || address.isBlank()) throw ApiException.bad("請先填地址");
+        if (address == null || address.isBlank()) throw ApiException.bad("請先填寫地址");
         var geo = here.geocode(com.example.drinkshop.service.StoreAdminService.geocodeQuery(city, address.trim()));
         return new GeocodeResult(geo.lat(), geo.lng(), geo.label(), geo.needsReview());
     }

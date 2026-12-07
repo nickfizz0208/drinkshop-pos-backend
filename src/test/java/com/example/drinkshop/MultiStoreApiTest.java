@@ -299,5 +299,17 @@ class MultiStoreApiTest {
         as("hq",get("/api/hq-reports/details").param("from","2026-10-28").param("to","2026-10-28").param("storeId","2"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.products[0].cups").value(2));
+        // 店長的門市營收頁：和總部報表同格式，只看得到自己的店（帶別間店的 storeId 也沒用）
+        as("ts_manager",get("/api/store-reports").param("mode","day").param("date","2026-10-28").param("storeId","1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.summary.orderCount").value(2))
+            .andExpect(jsonPath("$.byStore.length()").value(1))
+            .andExpect(jsonPath("$.byStore[0].storeName").value("測試店"));
+        as("qz_manager",get("/api/store-reports").param("mode","day").param("date","2026-10-28"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.summary.orderCount").value(3));
+        as("ts_manager",get("/api/store-reports/details").param("from","2026-10-28").param("to","2026-10-28").param("storeId","1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.products[0].cups").value(2));
+        for (String user : new String[]{"hq","qz_staff","qz_pos","qz_back"})
+            as(user,get("/api/store-reports").param("mode","day").param("date","2026-10-28")).andExpect(status().isForbidden());
     }
 }

@@ -50,21 +50,21 @@ public class StoreAdminService {
     @Transactional
     public StoreDetail createManager(long storeId, CreateManagerRequest req, Staff actor) {
         StoreRow store = one(storeId);
-        if (!store.active()) throw ApiException.conflict("這間分店已停用，請先重新啟用再新增帳號");
+        if (!store.active()) throw ApiException.conflict("此分店已停用，請先重新啟用後再新增帳號");
         String username = req.username().trim();
         String name = req.name().trim();
         String password = req.password();
         if (!password.matches(".*[A-Za-z].*") || !password.matches(".*[0-9].*"))
-            throw ApiException.bad("密碼要同時有英文和數字");
+            throw ApiException.bad("密碼須同時包含英文及數字");
         if (password.toLowerCase(Locale.ROOT).contains(username.toLowerCase(Locale.ROOT)))
-            throw ApiException.bad("密碼不能包含帳號");
+            throw ApiException.bad("密碼不得包含帳號");
         if (count("SELECT COUNT(*) FROM staff_account WHERE LOWER(username) = ?", username.toLowerCase(Locale.ROOT)) > 0)
-            throw ApiException.conflict("帳號「" + username + "」已經有人使用");
+            throw ApiException.conflict("帳號「" + username + "」已被使用");
         try {
             jdbc.update("INSERT INTO staff_account (store_id, username, password_hash, name, level, active) VALUES (?, ?, ?, ?, 'MANAGER', TRUE)",
                     storeId, username, passwords.encode(password), name);
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("帳號「" + username + "」已經有人使用");
+            throw ApiException.conflict("帳號「" + username + "」已被使用");
         }
         log(storeId, "UPDATE", "新增店長帳號：" + username + "（" + name + "）", actor);
         return detail(storeId);
@@ -79,14 +79,14 @@ public class StoreAdminService {
         StoreRow store = one(storeId);
         var rows = jdbc.queryForList("SELECT username, name, active FROM staff_account WHERE staff_id = ? AND store_id = ? AND level = 'MANAGER'",
                 staffId, storeId);
-        if (rows.isEmpty()) throw ApiException.missing("這間分店沒有這個店長帳號");
+        if (rows.isEmpty()) throw ApiException.missing("此分店無此店長帳號");
         var row = rows.get(0);
         boolean active = req.active();
         boolean now = Boolean.TRUE.equals(row.get("active")) || (row.get("active") instanceof Number n && n.intValue() == 1);
         if (now == active) return detail(storeId);
         String reason = blank(req.reason());
-        if (!active && reason == null) throw ApiException.bad("停用帳號請寫原因");
-        if (active && !store.active()) throw ApiException.conflict("這間分店已停用，請先重新啟用分店");
+        if (!active && reason == null) throw ApiException.bad("停用帳號請填寫原因");
+        if (active && !store.active()) throw ApiException.conflict("此分店已停用，請先重新啟用分店");
         jdbc.update("UPDATE staff_account SET active = ? WHERE staff_id = ?", active, staffId);
         String who = row.get("username") + "（" + row.get("name") + "）";
         log(storeId, "UPDATE", (active ? "重新啟用店長帳號：" + who : "停用店長帳號：" + who + "；原因：" + reason), actor);
@@ -155,22 +155,22 @@ public class StoreAdminService {
         String city = city(req.city());
         requireBothOrNone(req.lat(), req.lng());
         var xy = coordsFor(city, blank(req.address()), req.lat(), req.lng(), null);
-        if (count("SELECT COUNT(*) FROM store WHERE code = ?", code) > 0) throw ApiException.conflict("代碼 " + code + " 已經有分店使用");
-        if (count("SELECT COUNT(*) FROM store WHERE name = ?", name) > 0) throw ApiException.conflict("已經有分店叫「" + name + "」");
+        if (count("SELECT COUNT(*) FROM store WHERE code = ?", code) > 0) throw ApiException.conflict("代碼 " + code + " 已被其他分店使用");
+        if (count("SELECT COUNT(*) FROM store WHERE name = ?", name) > 0) throw ApiException.conflict("分店名稱「" + name + "」已存在");
         // POS 前台、後台共用帳號跟著分店一起建（071）
         String front = posUsername(code, "pos"), back = posUsername(code, "back");
         String posPassword = req.posPassword();
-        if (!posPassword.matches(".*[A-Za-z].*") || !posPassword.matches(".*[0-9].*")) throw ApiException.bad("POS 密碼要同時有英文和數字");
+        if (!posPassword.matches(".*[A-Za-z].*") || !posPassword.matches(".*[0-9].*")) throw ApiException.bad("POS 密碼須同時包含英文及數字");
         for (String u : List.of(front, back)) {
-            if (posPassword.toLowerCase(Locale.ROOT).contains(u)) throw ApiException.bad("POS 密碼不能包含帳號");
+            if (posPassword.toLowerCase(Locale.ROOT).contains(u)) throw ApiException.bad("POS 密碼不得包含帳號");
             if (count("SELECT COUNT(*) FROM staff_account WHERE LOWER(username) = ?", u) > 0)
-                throw ApiException.conflict("帳號「" + u + "」已經有人使用，請換一個分店代碼");
+                throw ApiException.conflict("帳號「" + u + "」已被使用，請更換分店代碼");
         }
         try {
             jdbc.update("INSERT INTO store (code, name, city, address, phone, lat, lng, active) VALUES (?, ?, ?, ?, ?, ?, ?, TRUE)",
                     code, name, city, blank(req.address()), blank(req.phone()), xy[0], xy[1]);
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("代碼或名稱已經有分店使用");
+            throw ApiException.conflict("代碼或名稱已被其他分店使用");
         }
         long id = jdbc.queryForObject("SELECT store_id FROM store WHERE code = ?", Long.class, code);
         String hash = passwords.encode(posPassword);
@@ -192,7 +192,7 @@ public class StoreAdminService {
         requireBothOrNone(req.lat(), req.lng());
         var xy = coordsFor(city, address, req.lat(), req.lng(), old);
         if (!name.equals(old.name()) && count("SELECT COUNT(*) FROM store WHERE name = ? AND store_id <> ?", name, storeId) > 0)
-            throw ApiException.conflict("已經有分店叫「" + name + "」");
+            throw ApiException.conflict("分店名稱「" + name + "」已存在");
 
         List<String> changes = new ArrayList<>();
         diff(changes, "名稱", old.name(), name);
@@ -206,7 +206,7 @@ public class StoreAdminService {
             jdbc.update("UPDATE store SET name = ?, city = ?, address = ?, phone = ?, lat = ?, lng = ?, updated_at = ? WHERE store_id = ?",
                     name, city, address, phone, xy[0], xy[1], Timestamp.valueOf(LocalDateTime.now(clock)), storeId);
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("已經有分店叫「" + name + "」");
+            throw ApiException.conflict("分店名稱「" + name + "」已存在");
         }
         log(storeId, "UPDATE", String.join("；", changes), actor);
         return detail(storeId);
@@ -219,7 +219,7 @@ public class StoreAdminService {
         boolean active = req.active();
         String reason = blank(req.reason());
         if (old.active() == active) return detail(storeId);
-        if (!active && reason == null) throw ApiException.bad("停用分店請寫原因");
+        if (!active && reason == null) throw ApiException.bad("停用分店請填寫原因");
         jdbc.update("UPDATE store SET active = ?, updated_at = ? WHERE store_id = ?",
                 active, Timestamp.valueOf(LocalDateTime.now(clock)), storeId);
         log(storeId, active ? "ACTIVATE" : "DEACTIVATE", reason, actor);
@@ -233,7 +233,7 @@ public class StoreAdminService {
 
     private StoreRow one(long storeId) {
         List<StoreRow> rows = jdbc.query(SELECT + " WHERE s.store_id = ?", (r, n) -> row(r), LocalDate.now(clock), storeId);
-        if (rows.isEmpty()) throw ApiException.missing("找不到這間分店");
+        if (rows.isEmpty()) throw ApiException.missing("查無此分店");
         return rows.get(0);
     }
 
@@ -262,12 +262,12 @@ public class StoreAdminService {
 
     private static String city(String raw) {
         String city = StoreRegion.normalizeCity(raw);
-        if (city == null || !StoreRegion.CITIES.contains(city)) throw ApiException.bad("請從清單選擇縣市");
+        if (city == null || !StoreRegion.CITIES.contains(city)) throw ApiException.bad("請自清單選擇縣市");
         return city;
     }
 
     private static void requireBothOrNone(BigDecimal lat, BigDecimal lng) {
-        if ((lat == null) != (lng == null)) throw ApiException.bad("緯度、經度要一起填，或一起留空");
+        if ((lat == null) != (lng == null)) throw ApiException.bad("緯度與經度須同時填寫或同時留空");
     }
 
     private int count(String sql, Object... args) {

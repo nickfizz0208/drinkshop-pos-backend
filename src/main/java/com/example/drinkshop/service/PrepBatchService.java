@@ -53,7 +53,7 @@ public class PrepBatchService {
     public Row create(Create request, Staff current) {
         requirePrep(request.prepId());
         long store = stores.id();
-        long madeBy = who(store, request.madeBy(), current, "請選擇是誰做的");
+        long madeBy = who(store, request.madeBy(), current, "請選擇製作人員");
         String note = request.note() == null || request.note().isBlank() ? null : request.note().trim();
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
         long id = repo.insert("batch_id", """
@@ -67,7 +67,7 @@ public class PrepBatchService {
     public WasteRow createWaste(WasteCreate request, Staff current) {
         requirePrep(request.prepId());
         long store = stores.id();
-        long wastedBy = who(store, request.wastedBy(), current, "請選擇是誰處理的");
+        long wastedBy = who(store, request.wastedBy(), current, "請選擇處理人員");
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
         long id = repo.insert("waste_id", """
             INSERT INTO prep_waste(store_id, business_date, prep_id, qty, wasted_by, recorded_by, wasted_at, note)
@@ -78,7 +78,7 @@ public class PrepBatchService {
 
     private void requirePrep(long prepId) {
         if (repo.rows("SELECT prep_id FROM prep_item WHERE prep_id = ?", prepId).isEmpty())
-            throw ApiException.missing("找不到這個半成品");
+            throw ApiException.missing("查無此半成品");
     }
 
     /** POS 機登記：要選人，只能選在職員工（POS 共用帳號不是真人）；個人帳號登記：記成自己。 */
@@ -86,7 +86,7 @@ public class PrepBatchService {
         if (!ShiftStaffService.isPos(current)) return current.id();
         if (picked == null) throw ApiException.bad(missing);
         if (repo.rows("SELECT staff_id FROM staff_account WHERE staff_id = ? AND store_id = ? AND active = TRUE AND level NOT IN ('POS', 'POS_BACK')", picked, store).isEmpty())
-            throw ApiException.bad("要選在職員工");
+            throw ApiException.bad("請選擇在職員工");
         return picked;
     }
 

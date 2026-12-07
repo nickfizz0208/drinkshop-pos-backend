@@ -73,7 +73,7 @@ public class ScheduleService {
     public TemplateResponse updateTemplate(long id, UpdateTemplate request, String username) {
         var actor = orders.actor(username);
         checkTimes(request.startTime(), request.endTime());
-        var t = templates.findById(id).orElseThrow(() -> ApiException.missing("找不到這個班別"));
+        var t = templates.findById(id).orElseThrow(() -> ApiException.missing("查無此班別"));
         stores.requireOwner(t.getStoreId(), actor, "班別");
         t.setName(request.name().trim()); t.setStartTime(request.startTime());
         t.setEndTime(request.endTime()); t.setActive(request.active());
@@ -96,7 +96,7 @@ public class ScheduleService {
     /** 改名會影響所有用到這個標籤的班（顯示的是目前的名稱）；停用後不能再選，但舊班表仍顯示。 */
     public TagResponse updateTag(long id, UpdateTag request, String username) {
         staff.requireManager(username);
-        var t = tags.findById(id).orElseThrow(() -> ApiException.missing("找不到這個標籤"));
+        var t = tags.findById(id).orElseThrow(() -> ApiException.missing("查無此標籤"));
         t.setName(request.name().trim()); t.setDescription(blankToNull(request.description())); t.setActive(request.active());
         return TagResponse.from(tags.saveAndFlush(t));
     }
@@ -176,7 +176,7 @@ public class ScheduleService {
         var drafts = schedules.findByStoreIdAndWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(store, start, end);
         var overlaps = overlapWarnings(drafts, staff.staffNames());
         if (!overlaps.isEmpty())
-            throw ApiException.conflict("本週有 " + overlaps.size() + " 個時段重疊，請先修正再發布");
+            throw ApiException.conflict("本週有 " + overlaps.size() + " 個時段重疊，請修正後再發布");
         published.deleteWeek(store, start, end);
         published.saveAll(drafts.stream().map(PublishedSchedule::new).toList());
         published.flush();
@@ -192,9 +192,9 @@ public class ScheduleService {
         long store = stores.id();
         var start = weekStart(date == null ? LocalDate.now(clock) : date);
         if (schedules.existsByStoreIdAndWorkDateBetween(store, start, start.plusDays(6)))
-            throw ApiException.conflict("本週已經有排班，只有空白的週才能複製上週");
+            throw ApiException.conflict("本週已有排班，僅空白週次可複製上週");
         var previous = schedules.findByStoreIdAndWorkDateBetweenOrderByWorkDateAscStartTimeAscIdAsc(store, start.minusDays(7), start.minusDays(1));
-        if (previous.isEmpty()) throw ApiException.conflict("上週沒有排班可以複製");
+        if (previous.isEmpty()) throw ApiException.conflict("上週無排班可供複製");
         var now = LocalDateTime.now(clock);
         for (var s : previous) {
             var copy = new StaffSchedule(store, s.getWorkDate().plusDays(7), s.getStaffId(), s.getTemplateId(),
@@ -231,7 +231,7 @@ public class ScheduleService {
         if (request.templateId() != null) {
             long store = stores.id();
             var t = templates.findById(request.templateId()).filter(x -> x.getStoreId() == null || x.getStoreId() == store)
-                .orElseThrow(() -> ApiException.missing("找不到這個班別"));
+                .orElseThrow(() -> ApiException.missing("查無此班別"));
             if (start == null) start = t.getStartTime();
             if (end == null) end = t.getEndTime();
         }
@@ -241,7 +241,7 @@ public class ScheduleService {
     }
 
     private void checkTimes(LocalTime start, LocalTime end) {
-        if (end.equals(start)) throw ApiException.bad("上班和下班時間不能相同");
+        if (end.equals(start)) throw ApiException.bad("上班與下班時間不可相同");
     }
 
     private static LocalDateTime scheduleEnd(StaffSchedule entry) {
@@ -287,7 +287,7 @@ public class ScheduleService {
         if (tagIds == null || tagIds.isEmpty()) return null;
         var ids = new TreeSet<Long>();
         for (var id : tagIds) { if (id == null) throw ApiException.bad("標籤編號不正確"); ids.add(id); }
-        if (tags.findAllById(ids).size() != ids.size()) throw ApiException.bad("找不到選擇的標籤，請重新整理後再試");
+        if (tags.findAllById(ids).size() != ids.size()) throw ApiException.bad("查無所選標籤，請重新整理後再試");
         return String.join(",", ids.stream().map(Object::toString).toList());
     }
 
@@ -301,7 +301,7 @@ public class ScheduleService {
     }
 
     private StaffSchedule find(long id) {
-        return schedules.findByIdAndStoreId(id, stores.id()).orElseThrow(() -> ApiException.missing("找不到這筆排班"));
+        return schedules.findByIdAndStoreId(id, stores.id()).orElseThrow(() -> ApiException.missing("查無此筆排班"));
     }
 
     private static String blankToNull(String s) { return s == null || s.isBlank() ? null : s.trim(); }

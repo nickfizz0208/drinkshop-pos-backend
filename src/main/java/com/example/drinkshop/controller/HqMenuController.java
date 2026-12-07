@@ -15,6 +15,10 @@ import java.util.List;
  * PUT    /api/hq-materials/toppings/{id}         修改加料（不提供刪除，不用了就封存）
  * PUT    /api/hq-materials/products/{id}/state   飲品使用中／封存
  * PUT    /api/hq-materials/products/{id}/liquid  飲品哪些配方材料隨冰量
+ * PUT    /api/hq-materials/products/{id}/main    飲品是不是分類主打（可以當組合底）
+ * GET    /api/hq-materials/options               客製選項（含停用的）
+ * POST   /api/hq-materials/options               新增客製選項（價格差、適用容量、群組，075）
+ * PUT    /api/hq-materials/options/{id}          修改客製選項（不提供刪除，不用了就停用）
  * GET    /api/hq-materials/liquid-settings       冰量表
  * PUT    /api/hq-materials/liquid-settings       儲存冰量表（整張換掉）
  * GET    /api/hq-materials/rules                 衝突規則清單＋飲品分類、加料選單
@@ -56,6 +60,21 @@ public class HqMenuController {
     @PutMapping("/products/{id}/prices")
     public ProductPricesRow setProductPrices(@PathVariable("id") long id, @Valid @RequestBody ProductPrices request) {
         return menu.setProductPrices(id, request);
+    }
+
+    @GetMapping("/options")
+    public List<OptionRow> options() { return menu.options(); }
+
+    @PostMapping("/options")
+    @ResponseStatus(HttpStatus.CREATED)
+    public OptionRow createOption(@Valid @RequestBody OptionRequest request) { return menu.createOption(request); }
+
+    @PutMapping("/options/{id}")
+    public OptionRow updateOption(@PathVariable("id") long id, @Valid @RequestBody OptionRequest request) { return menu.updateOption(id, request); }
+
+    @PutMapping("/products/{id}/main")
+    public ProductPricesRow setProductMain(@PathVariable("id") long id, @Valid @RequestBody ProductMain request) {
+        return menu.setProductMain(id, request);
     }
 
     @PutMapping("/products/{id}/liquid")

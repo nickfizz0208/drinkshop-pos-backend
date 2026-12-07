@@ -69,7 +69,7 @@ public class ChecklistService {
 
     public ItemResponse updateItem(long itemId, UpdateItem request, String username) {
         var manager = shiftStaff.actor(username);
-        var item = items.findById(itemId).orElseThrow(() -> ApiException.missing("找不到這個工作項目"));
+        var item = items.findById(itemId).orElseThrow(() -> ApiException.missing("查無此工作項目"));
         stores.requireOwner(item.getStoreId(), manager, "工作項目");
         item.setName(request.name().trim());
         item.setFrequency(request.frequency());
@@ -99,17 +99,17 @@ public class ChecklistService {
         var actor = shiftStaff.actor(username);
         long staffId;
         if (ShiftStaffService.isPos(actor)) {
-            if (request.staffId() == null) throw ApiException.bad("請選擇做這件事的人");
+            if (request.staffId() == null) throw ApiException.bad("請選擇完成人員");
             staffId = request.staffId();
         } else {
             if (request.staffId() != null && request.staffId() != actor.id())
-                throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "只能記錄自己做的事");
+                throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "僅可記錄本人完成的項目");
             staffId = actor.id();
         }
         var item = findItem(request.itemId());
         if (!item.isActive()) throw ApiException.conflict("此工作項目已停用");
         shiftStaff.requireActiveStaff(staffId);
-        if (!shiftStaff.isOnDuty(staffId)) throw ApiException.conflict("目前不在班，請先打卡上班");
+        if (!shiftStaff.isOnDuty(staffId)) throw ApiException.conflict("目前不在班，請先完成上班打卡");
         var now = LocalDateTime.now(clock);
         var record = new ChecklistRecord(stores.id(), item.getId(), staffId,
             period(item.getFrequency(), days.today(stores.id())), now);
@@ -120,9 +120,9 @@ public class ChecklistService {
     public void uncheck(long recordId, String username) {
         var actor = shiftStaff.actor(username);
         var record = records.findById(recordId).filter(r -> r.getStoreId().equals(stores.id()))
-            .orElseThrow(() -> ApiException.missing("找不到這筆打勾紀錄"));
+            .orElseThrow(() -> ApiException.missing("查無此完成紀錄"));
         if (!ShiftStaffService.isPos(actor) && !shiftStaff.isManager(actor) && !record.getStaffId().equals(actor.id()))
-            throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "只能取消自己的紀錄");
+            throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "僅可取消本人的紀錄");
         records.delete(record);
     }
 
@@ -131,7 +131,7 @@ public class ChecklistService {
     /** 這間店看得到的項目（總部共用或自己店的）。 */
     private ChecklistItem findItem(long itemId) {
         long store = stores.id();
-        return items.findById(itemId).filter(i -> i.getStoreId() == null || i.getStoreId() == store).orElseThrow(() -> ApiException.missing("找不到這個工作項目"));
+        return items.findById(itemId).filter(i -> i.getStoreId() == null || i.getStoreId() == store).orElseThrow(() -> ApiException.missing("查無此工作項目"));
     }
 
     private RecordResponse toResponse(ChecklistRecord r) {

@@ -76,9 +76,9 @@ public class ShiftStaffService {
         var shift = pos.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", store, date);
         if (shift.isEmpty()) throw ApiException.conflict("無法打卡：尚未開始營業");
         if (!"OPEN".equals(shift.getFirst().get("status")))
-            throw ApiException.conflict("無法打卡：本日已經結束營業");
+            throw ApiException.conflict("無法打卡：本日已結束營業");
         if (shiftStaff.findFirstByStaffIdAndBusinessDateGreaterThanEqualAndClockOutAtIsNullAndClockOutSourceIsNullOrderByClockInAtDesc(staffId, today().minusDays(1)).isPresent())
-            throw ApiException.conflict("這位員工已經在班，請先打卡下班");
+            throw ApiException.conflict("此員工已在班，請先完成下班打卡");
         return toResponse(shiftStaff.saveAndFlush(new ShiftStaff(store, date, staffId, LocalDateTime.now(clock))));
     }
 
@@ -87,13 +87,13 @@ public class ShiftStaffService {
         requireStaffOfStore(staffId);
         requirePin(staffId, pin);
         var candidate = shiftStaff.findFirstByStaffIdAndBusinessDateGreaterThanEqualAndClockOutAtIsNullAndClockOutSourceIsNullOrderByClockInAtDesc(staffId, today().minusDays(1))
-                .orElseThrow(() -> ApiException.conflict("這位員工目前不在班"));
+                .orElseThrow(() -> ApiException.conflict("此員工目前不在班"));
         pos.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", store, candidate.getBusinessDate());
         int changed = pos.update("""
             UPDATE shift_staff SET clock_out_at=?, clock_out_source='SELF'
             WHERE shift_staff_id=? AND clock_out_at IS NULL AND clock_out_source IS NULL
             """, LocalDateTime.now(clock), candidate.getId());
-        if (changed == 0) throw ApiException.conflict("這位員工目前不在班");
+        if (changed == 0) throw ApiException.conflict("此員工目前不在班");
         entityManager.refresh(candidate);
         return toResponse(candidate);
     }
@@ -173,12 +173,12 @@ public class ShiftStaffService {
         var oldIn = record.getClockInAt();
         var oldOut = record.getClockOutAt();
         if (request.clockOutAt() != null && request.clockOutAt().isBefore(request.clockInAt()))
-            throw ApiException.bad("下班時間不能早於上班時間");
+            throw ApiException.bad("下班時間不可早於上班時間");
         // 改回「還在班」時，不能跟同一人同一天另一筆在班紀錄重複
         if (request.clockOutAt() == null && !record.isOnDuty()
                 && shiftStaff.existsByStoreIdAndBusinessDateAndStaffIdAndClockOutAtIsNullAndClockOutSourceIsNull(record.getStoreId(),
                         record.getBusinessDate(), record.getStaffId()))
-            throw ApiException.conflict("這位員工已經有一筆在班紀錄");
+            throw ApiException.conflict("此員工已有一筆在班紀錄");
         record.setClockInAt(request.clockInAt());
         record.setClockOutAt(request.clockOutAt());
         record.setClockOutSource(null);
@@ -244,7 +244,7 @@ public class ShiftStaffService {
     private static String requireReason(String reason) {
         if (reason == null || reason.isBlank()) throw ApiException.bad("請填寫修改原因");
         String r = reason.trim();
-        if (r.length() > 100) throw ApiException.bad("修改原因最多 100 個字");
+        if (r.length() > 100) throw ApiException.bad("修改原因最多 100 字");
         return r;
     }
 
@@ -256,7 +256,7 @@ public class ShiftStaffService {
         var viewer = actor(username);
         boolean hq = "HQ".equals(viewer.level());
         if (!hq && !MANAGER_LEVELS.contains(viewer.level()))
-            throw new ApiException(HttpStatus.FORBIDDEN, "只有店長、總部可以看打卡修改紀錄");
+            throw new ApiException(HttpStatus.FORBIDDEN, "僅限店長及總部查閱打卡修改紀錄");
         var m = month != null ? month : java.time.YearMonth.from(today());
         Long store = hq ? storeId : Long.valueOf(stores.id());
         String where = store == null ? "" : " AND a.store_id=" + store.longValue();
@@ -314,7 +314,7 @@ public class ShiftStaffService {
     public Staff requireManager(String username) {
         var staff = orders.actor(username);
         if (!MANAGER_LEVELS.contains(staff.level()))
-            throw new ApiException(HttpStatus.FORBIDDEN, "只有店長可以執行這個操作");
+            throw new ApiException(HttpStatus.FORBIDDEN, "僅限店長執行此操作");
         return staff;
     }
 
@@ -322,14 +322,14 @@ public class ShiftStaffService {
     public void requireActiveStaff(long staffId) {
         var rows = requireStaffOfStore(staffId);
         if (!PosRepository.flag(rows.get(0), "active"))
-            throw ApiException.bad("這位員工已停用");
+            throw ApiException.bad("此員工帳號已停用");
     }
 
     /** 員工必須是這間店的（052）；別間店的員工當作找不到。 */
     private List<Map<String, Object>> requireStaffOfStore(long staffId) {
         var rows = pos.rows("SELECT name, active FROM staff_account WHERE staff_id=? AND store_id=?", staffId, stores.id());
         if (rows.isEmpty())
-            throw ApiException.bad("找不到這位員工");
+            throw ApiException.bad("查無此員工");
         return rows;
     }
 
@@ -351,7 +351,7 @@ public class ShiftStaffService {
     }
 
     private ShiftStaff find(long id) {
-        return shiftStaff.findByIdAndStoreId(id, stores.id()).orElseThrow(() -> ApiException.missing("找不到這筆打卡紀錄"));
+        return shiftStaff.findByIdAndStoreId(id, stores.id()).orElseThrow(() -> ApiException.missing("查無此筆打卡紀錄"));
     }
 
     private String determineCloseType(ShiftStaff s, DailyShift shift) {

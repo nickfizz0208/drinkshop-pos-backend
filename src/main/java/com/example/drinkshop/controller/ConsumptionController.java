@@ -3,6 +3,9 @@ package com.example.drinkshop.controller;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -230,5 +233,73 @@ public class ConsumptionController {
             "wastage_materials", wastageMaterials,
             "wastage_details", wastageDetails
         );
+    }
+
+    /**
+     * 預估 vs 實際（前端「消耗分析」的對比分頁）：這個月每項原料
+     * - 預估用量：照配方算出來的用量（訂單直接用的原料、加料用的原料、登記備料用的原料，跟上面月統計同一套算法）
+     * - 實際取料：取料登記的數量（作廢的不算）
+     * - 報廢：原料報廢紀錄的數量（開封後報廢的，通常已經算在取料裡，用來解釋差異）
+     * 差異＝實際取料－預估用量：正的＝拿得比照配方該用的多（浪費、做壞、份量給太多、漏記報廢），負的＝拿得比較少（取料漏登記、配方份量設太多）。
+     * 數量都是原料的基本單位。只列使用中的原料，三個數字都是 0 的不列。
+     */
+    @GetMapping("/compare")
+    public Map<String, Object> compare(
+            @RequestParam(name = "year", defaultValue = "2026") int year,
+            @RequestParam(name = "month", defaultValue = "11") int month) {
+        long store = stores.id();
+        var estimated = new HashMap<Long, java.math.BigDecimal>();
+        @SuppressWarnings("unchecked")
+        var records = (List<Map<String, Object>>) getMonthlyConsumption(year, month).get("records");
+        for (var r : records) {
+            long id = ((Number) r.get("inventory_id")).longValue();
+            if (id >= 100000) continue; // 半成品的份數不換算成原料（它的原料在登記備料時已經算過）
+            estimated.merge(id, decimal(r.get("total_consumed")), java.math.BigDecimal::add);
+        }
+        var withdrawn = sums("""
+            SELECT inventory_id, SUM(qty) AS q FROM material_withdrawal
+            WHERE store_id = ? AND voided_at IS NULL AND YEAR(business_date) = ? AND MONTH(business_date) = ? GROUP BY inventory_id""",
+            store, year, month);
+        var wasted = sums("""
+            SELECT inventory_id, SUM(quantity) AS q FROM raw_material_wastage
+            WHERE store_id = ? AND YEAR(business_date) = ? AND MONTH(business_date) = ? GROUP BY inventory_id""",
+            store, year, month);
+        var rows = new ArrayList<Map<String, Object>>();
+        for (var m : jdbc.queryForList("""
+                SELECT inventory_id, name, COALESCE(category, '未分類') AS category, COALESCE(base_unit, '份') AS unit, pack_unit, per_pack
+                FROM inventory WHERE on_sale = TRUE ORDER BY inventory_id""")) {
+            long id = ((Number) m.get("inventory_id")).longValue();
+            var est = estimated.getOrDefault(id, java.math.BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
+            var got = withdrawn.getOrDefault(id, java.math.BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
+            var waste = wasted.getOrDefault(id, java.math.BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
+            if (est.signum() == 0 && got.signum() == 0 && waste.signum() == 0) continue;
+            var diff = got.subtract(est);
+            var row = new LinkedHashMap<String, Object>();
+            row.put("inventory_id", id);
+            row.put("name", m.get("name"));
+            row.put("category", m.get("category"));
+            row.put("unit", m.get("unit"));
+            row.put("pack_unit", m.get("pack_unit"));
+            row.put("per_pack", m.get("per_pack"));
+            row.put("estimated", est);
+            row.put("withdrawn", got);
+            row.put("wasted", waste);
+            row.put("diff", diff);
+            // 差異百分比：沒有預估用量時沒辦法算（null）
+            row.put("diff_rate", est.signum() == 0 ? null
+                : diff.multiply(java.math.BigDecimal.valueOf(100)).divide(est, 1, java.math.RoundingMode.HALF_UP));
+            rows.add(row);
+        }
+        return Map.of("year", year, "month", month, "rows", rows);
+    }
+
+    private Map<Long, java.math.BigDecimal> sums(String sql, Object... args) {
+        var map = new HashMap<Long, java.math.BigDecimal>();
+        jdbc.query(sql, rs -> { map.put(rs.getLong("inventory_id"), rs.getBigDecimal("q")); }, args);
+        return map;
+    }
+
+    private static java.math.BigDecimal decimal(Object v) {
+        return v == null ? java.math.BigDecimal.ZERO : new java.math.BigDecimal(v.toString());
     }
 }

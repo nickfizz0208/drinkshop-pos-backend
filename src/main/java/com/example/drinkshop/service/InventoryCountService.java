@@ -60,15 +60,15 @@ public class InventoryCountService {
         // 重送：同一個 requestId 已經記錄過，就回傳原本的結果，不再寫一次
         var existing = rowsOf("WHERE c.request_id=?", requestId);
         if (!existing.isEmpty()) {
-            if (existing.getFirst().countedBy() != staffId) throw ApiException.conflict("這次盤點已由其他員工送出");
+            if (existing.getFirst().countedBy() != staffId) throw ApiException.conflict("本次盤點已由其他員工送出");
             return existing;
         }
         var ids = new HashSet<Long>();
         for (var line : request.lines())
-            if (!ids.add(line.inventoryId())) throw ApiException.bad("同一項原料在一次盤點中只能出現一次");
+            if (!ids.add(line.inventoryId())) throw ApiException.bad("同一原料於單次盤點中僅可出現一次");
         // 盤點類型：要存在且啟用中；只能盤類型裡的原料
         var type = findType(request.typeId()).filter(t -> visible(t, store))
-            .orElseThrow(() -> ApiException.bad("找不到這個盤點類型"));
+            .orElseThrow(() -> ApiException.bad("查無此盤點類型"));
         if (!type.active()) throw ApiException.conflict("「" + type.name() + "」已停用，請重新整理後選擇其他盤點類型");
         var materials = new HashMap<Long, Map<String, Object>>();
         for (var r : repo.rows("SELECT * FROM inventory")) materials.put(PosRepository.number(r, "inventory_id"), r);
@@ -78,16 +78,16 @@ public class InventoryCountService {
             if (m == null) throw ApiException.missing("查無原料編號 " + line.inventoryId());
             String name = m.get("name").toString();
             // 封存的原料門市看不到，也不能盤
-            if (!PosRepository.flag(m, "on_sale")) throw ApiException.bad("「" + name + "」已封存，不能盤點");
+            if (!PosRepository.flag(m, "on_sale")) throw ApiException.bad("「" + name + "」已封存，無法盤點");
             // 盤點一律整數：數包裝或數得出的個數，開封、用到一半的不算（95.00 視為 95）
             if (line.countedQty().stripTrailingZeros().scale() > 0)
-                throw ApiException.bad("「" + name + "」實點數量只能填整數（開封、用到一半的不算）");
-            if (!included.contains(line.inventoryId())) throw ApiException.bad("「" + name + "」不在「" + type.name() + "」要盤的原料裡");
+                throw ApiException.bad("「" + name + "」實點數量僅可填寫整數（已開封或部分使用者不計入）");
+            if (!included.contains(line.inventoryId())) throw ApiException.bad("「" + name + "」不在「" + type.name() + "」的盤點原料範圍內");
             // 只填箱數的類型：有包裝單位的原料，數量一定是每箱數量的整數倍
             BigDecimal perPack = decimal(m, "per_pack");
             if (type.inputMode() == InputMode.PACK_ONLY && m.get("pack_unit") != null && perPack != null && perPack.signum() > 0
                     && line.countedQty().remainder(perPack).signum() != 0)
-                throw ApiException.bad("「" + type.name() + "」只填箱數：「" + name + "」要是 " + perPack.stripTrailingZeros().toPlainString() + " 的倍數");
+                throw ApiException.bad("「" + type.name() + "」只填箱數：「" + name + "」須為 " + perPack.stripTrailingZeros().toPlainString() + " 的倍數");
         }
         String note = request.note() == null || request.note().isBlank() ? null : request.note().trim();
         var staffRows = repo.rows("SELECT * FROM staff_account WHERE staff_id=?", staffId);
@@ -104,7 +104,7 @@ public class InventoryCountService {
                 """, store, requestId, staffId, now, note, type.typeId(), type.name(), type.inputMode().name());
         } catch (org.springframework.dao.DuplicateKeyException sameRequestInProgress) {
             // 同一筆重送剛好同時送達：另一個請求正在寫入
-            throw ApiException.conflict("這次盤點正在處理中，請稍後重新整理確認");
+            throw ApiException.conflict("本次盤點正在處理中，請稍後重新整理確認");
         }
         // 明細：依編號順序鎖原料，避免兩台同時盤點時互相等待（死結）
         for (var line : request.lines().stream().sorted(Comparator.comparing(Line::inventoryId)).toList()) {
@@ -158,7 +158,7 @@ public class InventoryCountService {
 
     public CountType updateType(long typeId, SaveType request, Staff staff) {
         var itemIds = checkType(request);
-        var current = findType(typeId).orElseThrow(() -> ApiException.missing("找不到這個盤點類型"));
+        var current = findType(typeId).orElseThrow(() -> ApiException.missing("查無此盤點類型"));
         Long owner = storeOf(typeId);
         stores.requireOwner(owner, staff, "盤點類型");
         requireUniqueName(request.name().trim(), owner, typeId);
@@ -174,7 +174,7 @@ public class InventoryCountService {
     private List<Long> checkType(SaveType request) {
         if (Boolean.TRUE.equals(request.allItems())) return List.of();
         var ids = request.itemIds() == null ? List.<Long>of() : request.itemIds().stream().distinct().sorted().toList();
-        if (ids.isEmpty()) throw ApiException.bad("請至少選一項要盤的原料，或勾選「全部原料」");
+        if (ids.isEmpty()) throw ApiException.bad("請至少選擇一項盤點原料，或勾選「所有原料」");
         var known = new HashSet<Long>();
         for (var r : repo.rows("SELECT inventory_id FROM inventory")) known.add(PosRepository.number(r, "inventory_id"));
         for (long id : ids) if (!known.contains(id)) throw ApiException.bad("查無原料編號 " + id);
@@ -187,7 +187,7 @@ public class InventoryCountService {
             : repo.rows("SELECT type_id FROM inventory_count_type WHERE name=? AND (store_id IS NULL OR store_id=?)", name, owner);
         for (var r : same)
             if (exceptTypeId == null || PosRepository.number(r, "type_id") != exceptTypeId)
-                throw ApiException.conflict("已經有叫「" + name + "」的盤點類型");
+                throw ApiException.conflict("盤點類型名稱「" + name + "」已存在");
     }
     private Long storeOf(long typeId) {
         Object v = repo.one("SELECT store_id FROM inventory_count_type WHERE type_id=?", typeId).get("store_id");
@@ -233,7 +233,7 @@ public class InventoryCountService {
     public Map<String, Object> approveCount(long countId, Staff staff) {
         requireEnabled();
         if (!"MANAGER".equals(staff.level())) {
-            throw ApiException.forbidden("只限店長審核盤點紀錄");
+            throw ApiException.forbidden("僅限店長審核盤點紀錄");
         }
         long store = stores.id();
         // 同一筆盤點只審核一次。另一個請求取得表頭鎖時會先看到已確認的狀態。
@@ -243,17 +243,17 @@ public class InventoryCountService {
         }
         String note = Objects.toString(countRows.getFirst().get("note"), "").stripTrailing();
         if (note.endsWith(APPROVED) || note.endsWith("[店長已審核確認]") || note.endsWith("[半成品盤點-店長已確認扣庫]")) {
-            return Map.of("success", true, "message", "這筆盤點已確認");
+            return Map.of("success", true, "message", "此筆盤點已確認");
         }
         if (!note.endsWith(PENDING)) {
-            throw ApiException.conflict("這筆盤點不在待審核狀態");
+            throw ApiException.conflict("此筆盤點非待審核狀態");
         }
         var lines = repo.rows("""
                 SELECT inventory_id, counted_qty, book_qty
                 FROM inventory_count_line WHERE count_id=? ORDER BY inventory_id
                 """, countId);
         if (lines.isEmpty()) {
-            throw ApiException.conflict("這筆盤點沒有原料明細");
+            throw ApiException.conflict("此筆盤點無原料明細");
         }
         for (var line : lines) {
             long invId = PosRepository.number(line, "inventory_id");

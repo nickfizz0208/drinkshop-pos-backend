@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/daily-shifts/cashier")
 public class CashierController {
-    public record SetCashier(@NotNull(message = "請選收銀員") Long staffId, @NotBlank(message = "請輸入打卡密碼") String pin) {}
+    public record SetCashier(@NotNull(message = "請選擇收銀員") Long staffId, @NotBlank(message = "請輸入打卡密碼") String pin) {}
 
     private final CashierService service;
     public CashierController(CashierService service) { this.service = service; }

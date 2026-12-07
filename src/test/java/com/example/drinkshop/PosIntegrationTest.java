@@ -424,7 +424,7 @@ class PosIntegrationTest {
         int before=countOrders();
         mvc.perform(post("/api/orders").with(login("test_staff",PASSWORD)).contentType("application/json")
             .content(json.writeValueAsBytes(request(item(3,1,List.of())))))
-            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("「經典奶茶」沒有賣中杯"));
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("「經典奶茶」未販售中杯"));
         assertEquals(before,countOrders());
     }
 

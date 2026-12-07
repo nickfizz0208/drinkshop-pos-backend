@@ -11,8 +11,8 @@ import java.math.BigDecimal;
  */
 public record StockQuantityRequest(
         // 原料數量（必填，大於等於 0，最多 10 位整數 2 位小數）
-        @NotNull(message = "數量不能為空")
-        @DecimalMin(value = "0", message = "數量不能小於 0")
+        @NotNull(message = "數量不可為空")
+        @DecimalMin(value = "0", message = "數量不可小於 0")
         @Digits(integer = 10, fraction = 2, message = "數量格式不正確")
         // 經手人一律由後端以目前登入帳號記錄，前端不能指定
         BigDecimal quantity

@@ -97,10 +97,10 @@ class InventoryCountTypeApiTest {
         long quick = createType("{\"name\":\"小盤\",\"inputMode\":\"PACK_ONLY\",\"allItems\":false,\"itemIds\":[1,5]}");
         // 不在類型裡的原料（紅茶包 3）：拒絕
         count(quick, "{\"inventoryId\":3,\"countedQty\":100}").andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("「紅茶包」不在「小盤」要盤的原料裡"));
+                .andExpect(jsonPath("$.message").value("「紅茶包」不在「小盤」的盤點原料範圍內"));
         // 紙杯 1 袋 = 50 個：只填箱數，所以要是 50 的倍數
         count(quick, "{\"inventoryId\":1,\"countedQty\":160}").andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("「小盤」只填箱數：「中杯紙杯」要是 50 的倍數"));
+                .andExpect(jsonPath("$.message").value("「小盤」只填箱數：「中杯紙杯」須為 50 的倍數"));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_count", Integer.class));
         // 3 袋 = 150 個；奶料沒有包裝單位，照基本單位填
         count(quick, "{\"inventoryId\":1,\"countedQty\":150},{\"inventoryId\":5,\"countedQty\":42}")

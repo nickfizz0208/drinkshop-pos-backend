@@ -22,7 +22,7 @@ public class CurrentStore {
     public record Store(long id, String code, String name, java.math.BigDecimal lat, java.math.BigDecimal lng, boolean active) {}
 
     /** 停用分店的帳號：不能登入、門市功能一律拒絕。 */
-    public static final String DEACTIVATED = "這間分店已停用，無法使用門市功能，請聯絡總部";
+    public static final String DEACTIVATED = "此分店已停用，無法使用門市功能，請聯絡總部";
 
     private static final String CACHE = CurrentStore.class.getName() + ".store";
     private final PosRepository repo;
@@ -31,12 +31,12 @@ public class CurrentStore {
 
     /** 目前分店；總部或沒有分店的帳號 → 403。 */
     public Store require() {
-        return find().orElseThrow(() -> new ApiException(HttpStatus.FORBIDDEN, "總部帳號沒有門市，請到總部報表查看各店資料"));
+        return find().orElseThrow(() -> new ApiException(HttpStatus.FORBIDDEN, "總部帳號未隸屬門市，請至總部報表查看各分店資料"));
     }
 
     /** 這位員工的分店；總部帳號 → 403。服務直接拿登入帳號名稱時用這個（不必經過 HTTP 請求）。 */
     public Store of(Staff staff) {
-        if (staff.storeId() == null) throw new ApiException(HttpStatus.FORBIDDEN, "總部帳號沒有門市，請到總部報表查看各店資料");
+        if (staff.storeId() == null) throw new ApiException(HttpStatus.FORBIDDEN, "總部帳號未隸屬門市，請至總部報表查看各分店資料");
         return requireActive(store(staff.storeId()));
     }
 
@@ -62,15 +62,15 @@ public class CurrentStore {
     public Long ownerForManaging(Staff staff) {
         if ("HQ".equals(staff.level())) return null;
         if ("MANAGER".equals(staff.level()) && staff.storeId() != null) return staff.storeId();
-        throw ApiException.forbidden("只有店長或總部可以執行這個操作");
+        throw ApiException.forbidden("僅限店長或總部執行此操作");
     }
 
     /** 只能改自己名下的：總部改總部共用的，店長改自己店的；店長不能改總部共用的。 */
     public void requireOwner(Long itemStoreId, Staff staff, String what) {
         Long owner = ownerForManaging(staff);
         if (java.util.Objects.equals(owner, itemStoreId)) return;
-        if (itemStoreId == null) throw ApiException.forbidden("這是總部共用的" + what + "，只有總部可以修改");
-        throw ApiException.missing("找不到這個" + what);
+        if (itemStoreId == null) throw ApiException.forbidden("此為總部共用的" + what + "，僅限總部修改");
+        throw ApiException.missing("查無此" + what);
     }
 
     /** 停用的分店 → 403。 */

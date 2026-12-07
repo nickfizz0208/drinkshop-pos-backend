@@ -38,7 +38,7 @@ public class DailyShiftService {
 
     /** 每間店每天各自開班（052）。 */
     public DailyShift openShift(long storeId, LocalDate date, Long staffId, BigDecimal pettyCash, String rolesJson) {
-        if (shifts.existsByStoreIdAndBusinessDate(storeId, date)) throw ApiException.conflict("今天已經開班，不可重複開班");
+        if (shifts.existsByStoreIdAndBusinessDate(storeId, date)) throw ApiException.conflict("今日已開班，不可重複開班");
         var roles = json.parse(rolesJson == null ? "[]" : rolesJson);
         if (!roles.isArray()) throw ApiException.bad("排班內容必須是 JSON 陣列");
         DailyShift shift = new DailyShift();
@@ -60,10 +60,10 @@ public class DailyShiftService {
                                                    String diffReason, boolean requireOnDuty) {
         // 與 POS 建單、退款和原料報廢共用同一把班次鎖；等待中的交易醒來後要再確認 OPEN。
         var rows = repo.rows("SELECT * FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", storeId, date);
-        if (rows.isEmpty()) throw ApiException.conflict("今天還沒開班，不能關班");
-        if (!"OPEN".equals(rows.getFirst().get("status"))) throw ApiException.conflict("今天已經關班，不可重複關班");
+        if (rows.isEmpty()) throw ApiException.conflict("今日尚未開班，無法關班");
+        if (!"OPEN".equals(rows.getFirst().get("status"))) throw ApiException.conflict("今日已關班，不可重複關班");
         if (requireOnDuty && !shiftStaffRepo.existsByStoreIdAndBusinessDateAndStaffIdAndClockOutAtIsNullAndClockOutSourceIsNull(storeId, date, staffId))
-            throw ApiException.conflict("關班人員目前不在班，請選擇在班人員或先打卡上班");
+            throw ApiException.conflict("所選關班人員目前不在班，請選擇在班人員，或先完成上班打卡");
         var shift = shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow();
         var sales = repo.one("""
             SELECT COALESCE(SUM(i.qty*i.unit_price),0) AS revenue,
@@ -236,9 +236,9 @@ public class DailyShiftService {
     public DailyShift reopenShift(long storeId, LocalDate date) {
         // 與關班共用同一把班次鎖，避免同時關班又重開
         var rows = repo.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", storeId, date);
-        if (rows.isEmpty()) throw new IllegalStateException("營業日 [" + date + "] 還沒開班");
+        if (rows.isEmpty()) throw new IllegalStateException("營業日 [" + date + "] 尚未開班");
         if (!"CLOSED".equals(rows.getFirst().get("status")))
-            throw new IllegalStateException("營業日 [" + date + "] 還在營業中");
+            throw new IllegalStateException("營業日 [" + date + "] 仍在營業中");
         var shift = shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow();
         shift.setStatus("OPEN");
         shift.setClosedBy(null); shift.setClosedAt(null); shift.setCups(null);
@@ -254,10 +254,10 @@ public class DailyShiftService {
     public DailyShift reconcileCash(long storeId, LocalDate date, Long staffId, BigDecimal countedCash, String diffReason) {
         // 分店（052）：只鎖、只改這間店這一天的班次
         var rows = repo.rows("SELECT shift_id FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", storeId, date);
-        if (rows.isEmpty()) throw ApiException.missing("查無這個營業日的班次");
+        if (rows.isEmpty()) throw ApiException.missing("查無此營業日的班次");
         var shift = shifts.findById(PosRepository.number(rows.getFirst(), "shift_id")).orElseThrow();
         if (!"CLOSED".equals(shift.getStatus()) || !isSystemClose(shift.getDiffReason()))
-            throw ApiException.conflict("只有系統關班的紀錄可補記清點");
+            throw ApiException.conflict("僅系統關班之紀錄可補記清點");
         BigDecimal counted = Money.checked(countedCash);
         String reason = diffReason == null || diffReason.isBlank() ? "無差額" : diffReason.trim();
         String reasonSuffix = "；差異原因：" + reason;
@@ -265,7 +265,7 @@ public class DailyShiftService {
         if (!base.equals(shift.getDiffReason())) {
             if (staffId.equals(shift.getClosedBy()) && counted.compareTo(shift.getCountedCash()) == 0
                     && shift.getDiffReason().endsWith(reasonSuffix)) return shift;
-            throw ApiException.conflict("這筆清點已由店長確認，請重新整理查看");
+            throw ApiException.conflict("此筆清點已由店長確認，請重新整理後查看");
         }
         if (shift.getExpectedCash() == null) throw ApiException.conflict("缺少應有現金，請先核對班次資料");
         if (counted.compareTo(shift.getExpectedCash()) != 0 && (diffReason == null || diffReason.isBlank()))
@@ -278,6 +278,6 @@ public class DailyShiftService {
 
     @Transactional(readOnly = true)
     public DailyShift getShift(long storeId, LocalDate date) {
-        return shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow(() -> ApiException.missing("查無這個營業日的班次"));
+        return shifts.findByStoreIdAndBusinessDate(storeId, date).orElseThrow(() -> ApiException.missing("查無此營業日的班次"));
     }
 }

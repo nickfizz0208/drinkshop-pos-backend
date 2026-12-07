@@ -103,6 +103,8 @@ public class SecurityConfig {
                         //   POS_BACK（後台）：打卡上下班、備料、售完管理、外送點餐（下單、會員、外送路線）。
                         // 店長、總部用個人帳號也不行，要到 POS 機上操作。
                         .requestMatchers(HttpMethod.POST, "/api/daily-shifts/*/reconcile").hasRole("MANAGER")
+                        // 店長的對帳紀錄（每月清單）
+                        .requestMatchers(HttpMethod.GET, "/api/daily-shifts/history").hasRole("MANAGER")
                         .requestMatchers(HttpMethod.GET, "/api/daily-shifts/{date:[0-9]{4}-[0-9]{2}-[0-9]{2}}").hasAnyRole("POS", "POS_BACK", "MANAGER")
                         // 上面那行讓後台查得到今天開班沒（外送點餐、打卡都要先開班）；開關班本身只限前台
                         .requestMatchers("/api/daily-shifts", "/api/daily-shifts/**").hasRole("POS")
@@ -149,6 +151,9 @@ public class SecurityConfig {
                         // 總部營運報表（日／月營收、熱銷排行）：只限 HQ 總部帳號查看
                         .requestMatchers("/api/hq-reports", "/api/hq-reports/**")
                         .hasRole("HQ")
+                        // 門市營收報表：店長看自己店（和總部報表同格式）
+                        .requestMatchers("/api/store-reports", "/api/store-reports/**")
+                        .hasRole("MANAGER")
                         // 總部分店管理（055）：只限 HQ
                         .requestMatchers("/api/hq-stores", "/api/hq-stores/**")
                         .hasRole("HQ")

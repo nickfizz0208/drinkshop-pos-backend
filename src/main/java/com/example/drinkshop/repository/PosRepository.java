@@ -69,7 +69,7 @@ public class PosRepository {
             item.put("photo_url", hasPhoto(id, number(item,"item_id"))
                 ? "/api/orders/"+id+"/items/"+item.get("item_id")+"/photo" : null);
             item.put("toppings", rows("SELECT order_topping_id,topping_id,topping_name,qty,free_qty,price_at_order FROM order_item_topping WHERE item_id=? ORDER BY topping_id",item.get("item_id")));
-            item.put("options", rows("SELECT order_option_id,option_id,option_name,qty FROM order_item_option WHERE item_id=? ORDER BY order_option_id",item.get("item_id")));
+            item.put("options", rows("SELECT order_option_id,option_id,option_name,qty,price_at_order FROM order_item_option WHERE item_id=? ORDER BY order_option_id",item.get("item_id")));
         }
         order.put("items", items);
         // 模擬電子發票（072）：這張訂單所有的發票，新的在前；第一張 status＝ISSUED 的就是目前有效的那張
@@ -86,49 +86,6 @@ public class PosRepository {
             var node = json.readTree(text);
             return node.isTextual() ? json.readTree(node.asText()) : node;
         } catch (Exception ex) { throw ApiException.conflict("資料庫中的發票品項格式錯誤"); }
-    }
-    /**
-     * 製作區畫面（071）：這間店這一天最近 limit 張訂單，每張帶明細、加料、客製選項。
-     * 不用 detail() 一張一張查：固定 4 次查詢，平板每幾秒重抓一次也不會拖慢資料庫。
-     */
-    public List<Map<String,Object>> board(long storeId, java.time.LocalDate date, int limit) {
-        var orders = rows("""
-            SELECT order_id,pickup_no,source,status,payment_status,note,created_at,updated_at
-            FROM pos_order WHERE store_id=? AND business_date=? ORDER BY order_id DESC LIMIT ?
-            """, storeId, date, limit);
-        if (orders.isEmpty()) return orders;
-        var ids = orders.stream().map(o -> o.get("order_id")).toList();
-        String in = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
-        // 製作區只看飲料：非飲料商品（073，購物袋等）不列
-        var items = rows("SELECT item_id,order_id,product_name,size,temp_ice,sugar,qty,status,note FROM order_item WHERE order_id IN ("+in+")"
-            + " AND NOT EXISTS (SELECT 1 FROM product kp WHERE kp.product_id = order_item.product_id AND kp.kind = 'GOODS') ORDER BY item_id", ids.toArray());
-        var toppings = rows("""
-            SELECT t.item_id,t.topping_name,t.qty FROM order_item_topping t JOIN order_item i ON i.item_id=t.item_id
-            WHERE i.order_id IN (%s) ORDER BY t.topping_id
-            """.formatted(in), ids.toArray());
-        var options = rows("""
-            SELECT o.item_id,o.option_name,o.qty FROM order_item_option o JOIN order_item i ON i.item_id=o.item_id
-            WHERE i.order_id IN (%s) ORDER BY o.order_option_id
-            """.formatted(in), ids.toArray());
-        // 各表的編號欄位型別可能不同（Integer／Long），一律轉成 long 當鍵才對得上
-        var itemsByOrder = new LinkedHashMap<Long, List<Map<String,Object>>>();
-        var byItem = new LinkedHashMap<Long, Map<String,Object>>();
-        for (var item : items) {
-            item.put("toppings", new java.util.ArrayList<Map<String,Object>>());
-            item.put("options", new java.util.ArrayList<Map<String,Object>>());
-            byItem.put(number(item,"item_id"), item);
-            itemsByOrder.computeIfAbsent(number(item,"order_id"), k -> new java.util.ArrayList<>()).add(item);
-        }
-        for (var t : toppings) addTo(byItem.get(number(t,"item_id")), "toppings", t);
-        for (var o : options) addTo(byItem.get(number(o,"item_id")), "options", o);
-        for (var order : orders) order.put("items", itemsByOrder.getOrDefault(number(order,"order_id"), List.of()));
-        return orders;
-    }
-    @SuppressWarnings("unchecked")
-    private static void addTo(Map<String,Object> item, String key, Map<String,Object> row) {
-        if (item == null) return;
-        row.remove("item_id");
-        ((List<Map<String,Object>>) item.get(key)).add(row);
     }
     public boolean hasPhoto(long orderId, long itemId) {
         return one("SELECT photo_path FROM order_item WHERE order_id=? AND item_id=?", orderId,itemId).get("photo_path") != null;

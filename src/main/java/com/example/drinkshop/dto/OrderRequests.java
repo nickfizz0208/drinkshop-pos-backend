@@ -90,9 +90,9 @@ public final class OrderRequests {
      * buyerBan：買方統編 8 碼；carrier：手機條碼載具（/ 開頭共 8 碼）；donateCode：捐贈碼 3～7 碼。
      * 載具和捐贈不能同時用；打統編不能捐贈。沒送這一段（舊前端）也照樣開紙本。
      */
-    public record InvoiceInfo(@Pattern(regexp="\\d{8}",message="統編要 8 位數字") String buyerBan,
-        @Pattern(regexp="/[0-9A-Z.+-]{7}",message="手機條碼格式不對（/ 開頭共 8 碼）") String carrier,
-        @Pattern(regexp="\\d{3,7}",message="捐贈碼要 3～7 位數字") String donateCode) {}
+    public record InvoiceInfo(@Pattern(regexp="\\d{8}",message="統一編號須為 8 位數字") String buyerBan,
+        @Pattern(regexp="/[0-9A-Z.+-]{7}",message="手機條碼格式錯誤（須以 / 開頭，共 8 碼）") String carrier,
+        @Pattern(regexp="\\d{3,7}",message="捐贈碼須為 3～7 位數字") String donateCode) {}
     // managerUsername／managerPin 是舊版相容欄位，目前取消不以 PIN 授權。
     // refundAmount 為人工實際退還金額；未傳時由 Service 算可退上限。
     public record Cancel(@NotBlank @jakarta.validation.constraints.Size(max=255) String reason,

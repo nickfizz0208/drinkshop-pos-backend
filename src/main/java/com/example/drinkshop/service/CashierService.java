@@ -62,9 +62,9 @@ public class CashierService {
         long store = stores.id();
         LocalDate date = days.today(store);
         var shift = repo.rows("SELECT status FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE", store, date);
-        if (shift.isEmpty() || !"OPEN".equals(shift.getFirst().get("status"))) throw ApiException.conflict("還沒開班或已經關班，不能設定收銀員");
+        if (shift.isEmpty() || !"OPEN".equals(shift.getFirst().get("status"))) throw ApiException.conflict("尚未開班或已關班，無法設定收銀員");
         if (onDuty(store, date).stream().noneMatch(p -> p.staffId() == staffId))
-            throw ApiException.conflict("這位員工目前不在班，請先到 POS 後台打卡上班");
+            throw ApiException.conflict("此員工目前不在班，請先至 POS 後台完成上班打卡");
         // 打卡密碼走 ClockPinService 的獨立交易：錯的次數要留下來
         var result = pins.check(staffId, pin);
         if (!result.ok()) throw new ApiException(result.status(), result.message());

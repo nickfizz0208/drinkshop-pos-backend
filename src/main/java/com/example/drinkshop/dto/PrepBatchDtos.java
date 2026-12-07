@@ -21,17 +21,17 @@ public final class PrepBatchDtos {
      * qty：份數，最多兩位小數。note：備註，可省略。
      */
     public record Create(@NotNull @Positive Long prepId,
-                         @NotNull @DecimalMin(value = "0.01", message = "份數要大於 0")
+                         @NotNull @DecimalMin(value = "0.01", message = "份數須大於 0")
                          @Digits(integer = 8, fraction = 2, message = "份數最多兩位小數") BigDecimal qty,
                          @Positive Long madeBy,
-                         @Size(max = 200, message = "備註最多 200 個字") String note) {}
+                         @Size(max = 200, message = "備註最多 200 字") String note) {}
 
     /** 登記一筆半成品報廢（051）。wastedBy 規則和 madeBy 一樣；note 是原因，必填。 */
     public record WasteCreate(@NotNull @Positive Long prepId,
-                              @NotNull @DecimalMin(value = "0.01", message = "份數要大於 0")
+                              @NotNull @DecimalMin(value = "0.01", message = "份數須大於 0")
                               @Digits(integer = 8, fraction = 2, message = "份數最多兩位小數") BigDecimal qty,
                               @Positive Long wastedBy,
-                              @NotBlank(message = "請填寫報廢原因") @Size(max = 200, message = "原因最多 200 個字") String note) {}
+                              @NotBlank(message = "請填寫報廢原因") @Size(max = 200, message = "原因最多 200 字") String note) {}
 
     /** 一筆備料紀錄。madeAt 是登記時間（台北時間，yyyy-MM-ddTHH:mm:ss）。 */
     public record Row(long batchId, String businessDate, long prepId, String prepName, BigDecimal qty,

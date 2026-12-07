@@ -58,9 +58,11 @@ public class WithdrawalService {
     @Transactional
     public List<Row> create(Staff actor, Create req) {
         long store = storeOf(actor);
+        // 取料只能在 POS 後台登記；店長帳號只能查看、作廢
+        if (!"POS_BACK".equals(actor.level())) throw ApiException.forbidden("取料須於 POS 後台登記");
         long takenBy = takenBy(actor, req.staffId(), store);
         var ids = new HashSet<Long>();
-        for (var line : req.lines()) if (!ids.add(line.inventoryId())) throw ApiException.bad("同一項原料一次只能填一次");
+        for (var line : req.lines()) if (!ids.add(line.inventoryId())) throw ApiException.bad("同一原料單次僅可填寫一次");
         var active = new HashSet<Long>();
         for (var item : items()) active.add(item.inventoryId());
         for (var line : req.lines())
@@ -100,10 +102,10 @@ public class WithdrawalService {
         long store = storeOf(actor);
         var found = jdbc.queryForList("SELECT business_date, voided_at, inventory_id, qty FROM material_withdrawal WHERE withdrawal_id = ? AND store_id = ? FOR UPDATE",
                 id, store);
-        if (found.isEmpty()) throw ApiException.missing("找不到這筆取料紀錄");
-        if (found.get(0).get("voided_at") != null) throw ApiException.conflict("這筆已經作廢了");
+        if (found.isEmpty()) throw ApiException.missing("查無此筆取料紀錄");
+        if (found.get(0).get("voided_at") != null) throw ApiException.conflict("此筆紀錄已作廢");
         LocalDate day = date(found.get(0).get("business_date"));
-        if (!"MANAGER".equals(actor.level()) && !today().equals(day)) throw ApiException.forbidden("只能作廢今天的紀錄，之前的請找店長");
+        if (!"MANAGER".equals(actor.level()) && !today().equals(day)) throw ApiException.forbidden("僅可作廢今日紀錄，先前紀錄請洽店長");
         jdbc.update("UPDATE material_withdrawal SET voided_by = ?, voided_at = ?, void_reason = ? WHERE withdrawal_id = ?",
                 actor.id(), Timestamp.valueOf(LocalDateTime.now(clock).withNano(0)), reason.trim(), id);
         ledger.adjust(store, ((Number) found.get(0).get("inventory_id")).longValue(),
@@ -114,22 +116,19 @@ public class WithdrawalService {
 
     // ---------- 內部 ----------
 
-    /** 只有 POS 後台、店長可以用（SecurityConfig 也擋）；兩種都要有分店。 */
+    /** 只有 POS 後台、店長可以用（SecurityConfig 也擋）；兩種都要有分店。登記只限 POS 後台（create 再擋）。 */
     private long storeOf(Staff actor) {
         if (!"POS_BACK".equals(actor.level()) && !"MANAGER".equals(actor.level()))
-            throw ApiException.forbidden("取料登記只限 POS 後台或店長");
+            throw ApiException.forbidden("取料登記僅限 POS 後台或店長");
         return stores.of(actor).id();
     }
 
-    /** 拿的人：POS 後台一定要選；店長沒選就是自己。一定要是這間店的在職員工本人（不能是共用帳號）。 */
+    /** 拿的人：一定要選，要是這間店的在職員工本人（店長也可以，不能是共用帳號）。 */
     private long takenBy(Staff actor, Long picked, long store) {
-        if (picked == null) {
-            if ("MANAGER".equals(actor.level())) return actor.id();
-            throw ApiException.bad("請選擇拿取的員工");
-        }
+        if (picked == null) throw ApiException.bad("請選擇領取員工");
         if (jdbc.queryForList("SELECT 1 FROM staff_account WHERE staff_id = ? AND store_id = ? AND active = TRUE AND level NOT IN ('POS', 'POS_BACK', 'HQ')",
                 picked, store).isEmpty())
-            throw ApiException.bad("拿取的人要是這間店的在職員工");
+            throw ApiException.bad("領取人員須為本分店在職員工");
         return picked;
     }
 

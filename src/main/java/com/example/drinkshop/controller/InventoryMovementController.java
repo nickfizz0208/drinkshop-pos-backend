@@ -36,7 +36,7 @@ public class InventoryMovementController {
         if (start.plusDays(MAX_DAYS - 1).isBefore(end)) throw ApiException.bad("一次最多查詢 " + MAX_DAYS + " 天");
         InventoryLedger.Type t = null;
         if (type != null && !type.isBlank()) {
-            try { t = InventoryLedger.Type.valueOf(type); } catch (IllegalArgumentException e) { throw ApiException.bad("沒有這種異動類型：" + type); }
+            try { t = InventoryLedger.Type.valueOf(type); } catch (IllegalArgumentException e) { throw ApiException.bad("無此異動類型：" + type); }
         }
         return ledger.history(stores.id(), inventoryId, t, start, end);
     }

@@ -52,14 +52,14 @@ public class MaterialAdminService {
     @Transactional(readOnly = true)
     public InventoryRow inventory(long id) {
         var rows = jdbc.query(INVENTORY_SELECT + " WHERE i.inventory_id = ?", (r, n) -> inventoryRow(r), id);
-        if (rows.isEmpty()) throw ApiException.missing("找不到這項原料");
+        if (rows.isEmpty()) throw ApiException.missing("查無此原料");
         return rows.get(0);
     }
 
     @Transactional
     public InventoryRow createInventory(InventoryRequest req) {
         Inv v = validate(req);
-        if (count("SELECT COUNT(*) FROM inventory WHERE name = ?", v.name) > 0) throw ApiException.conflict("已經有原料叫「" + v.name + "」");
+        if (count("SELECT COUNT(*) FROM inventory WHERE name = ?", v.name) > 0) throw ApiException.conflict("原料名稱「" + v.name + "」已存在");
         try {
             jdbc.update("""
                     INSERT INTO inventory (name, category, base_unit, unit_note, unit_size, unit_size_unit, pack_unit, per_pack, display_by_pack, unit_cost, on_sale, show_in_sale)
@@ -67,7 +67,7 @@ public class MaterialAdminService {
                     """, v.name, v.category, v.baseUnit, v.unitNote, v.unitSize, v.unitSizeUnit, v.packUnit, v.perPack, v.displayByPack, v.unitCost,
                     active(req.onSale(), req.showInSale()), active(req.onSale(), req.showInSale()));
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("已經有原料叫「" + v.name + "」");
+            throw ApiException.conflict("原料名稱「" + v.name + "」已存在");
         }
         return inventory(jdbc.queryForObject("SELECT inventory_id FROM inventory WHERE name = ?", Long.class, v.name));
     }
@@ -77,7 +77,7 @@ public class MaterialAdminService {
         lockInventory(id);
         Inv v = validate(req);
         if (count("SELECT COUNT(*) FROM inventory WHERE name = ? AND inventory_id <> ?", v.name, id) > 0)
-            throw ApiException.conflict("已經有原料叫「" + v.name + "」");
+            throw ApiException.conflict("原料名稱「" + v.name + "」已存在");
         try {
             jdbc.update("""
                     UPDATE inventory SET name = ?, category = ?, base_unit = ?, unit_note = ?, unit_size = ?, unit_size_unit = ?, pack_unit = ?, per_pack = ?, display_by_pack = ?,
@@ -86,7 +86,7 @@ public class MaterialAdminService {
                     """, v.name, v.category, v.baseUnit, v.unitNote, v.unitSize, v.unitSizeUnit, v.packUnit, v.perPack, v.displayByPack, v.unitCost,
                     active(req.onSale(), req.showInSale()), active(req.onSale(), req.showInSale()), id);
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("已經有原料叫「" + v.name + "」");
+            throw ApiException.conflict("原料名稱「" + v.name + "」已存在");
         }
         return inventory(id);
     }
@@ -98,9 +98,9 @@ public class MaterialAdminService {
     private static Inv validate(InventoryRequest req) {
         String packUnit = blank(req.packUnit());
         BigDecimal perPack = req.perPack();
-        if ((packUnit == null) != (perPack == null)) throw ApiException.bad("包裝單位和每包數量要一起填，或一起留空");
+        if ((packUnit == null) != (perPack == null)) throw ApiException.bad("包裝單位與每包數量須同時填寫或同時留空");
         boolean byPack = bool(req.displayByPack(), false);
-        if (byPack && packUnit == null) throw ApiException.bad("要用包裝單位顯示，請先填包裝單位和每包數量");
+        if (byPack && packUnit == null) throw ApiException.bad("如需以包裝單位顯示，請先填寫包裝單位與每包數量");
         String sizeUnit = sizeUnit(req.unitSize(), req.unitSizeUnit());
         return new Inv(req.name().trim(), blank(req.category()), req.baseUnit().trim(), blank(req.unitNote()), req.unitSize(), sizeUnit,
                 packUnit, perPack, byPack, req.unitCost());
@@ -108,7 +108,7 @@ public class MaterialAdminService {
 
     private void lockInventory(long id) {
         if (jdbc.queryForList("SELECT inventory_id FROM inventory WHERE inventory_id = ? FOR UPDATE", id).isEmpty())
-            throw ApiException.missing("找不到這項原料");
+            throw ApiException.missing("查無此原料");
     }
 
     private static InventoryRow inventoryRow(java.sql.ResultSet r) throws java.sql.SQLException {
@@ -131,14 +131,14 @@ public class MaterialAdminService {
     public PrepRow prep(long id) {
         Map<Long, List<PrepLine>> lines = allLines();
         var rows = jdbc.query(PREP_SELECT + " WHERE p.prep_id = ?", (r, n) -> prepRow(r, lines.getOrDefault(id, List.of())), id);
-        if (rows.isEmpty()) throw ApiException.missing("找不到這個半成品");
+        if (rows.isEmpty()) throw ApiException.missing("查無此半成品");
         return rows.get(0);
     }
 
     @Transactional
     public PrepRow createPrep(PrepRequest req) {
         String name = req.name().trim();
-        if (count("SELECT COUNT(*) FROM prep_item WHERE name = ?", name) > 0) throw ApiException.conflict("已經有半成品叫「" + name + "」");
+        if (count("SELECT COUNT(*) FROM prep_item WHERE name = ?", name) > 0) throw ApiException.conflict("半成品名稱「" + name + "」已存在");
         List<PrepLineRequest> lines = normalizeLines(null, req.ingredients());
         checkGraph(null, lines);
         try {
@@ -146,7 +146,7 @@ public class MaterialAdminService {
             jdbc.update("INSERT INTO prep_item (name, category, unit_note, unit_size, unit_size_unit, steps, on_sale, show_in_sale) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     name, blank(req.category()), blank(req.unitNote()), req.unitSize(), sizeUnit, blank(req.steps()), active(req.onSale(), req.showInSale()), active(req.onSale(), req.showInSale()));
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("已經有半成品叫「" + name + "」");
+            throw ApiException.conflict("半成品名稱「" + name + "」已存在");
         }
         long id = jdbc.queryForObject("SELECT prep_id FROM prep_item WHERE name = ?", Long.class, name);
         writeLines(id, lines);
@@ -156,10 +156,10 @@ public class MaterialAdminService {
     @Transactional
     public PrepRow updatePrep(long id, PrepRequest req) {
         if (jdbc.queryForList("SELECT prep_id FROM prep_item WHERE prep_id = ? FOR UPDATE", id).isEmpty())
-            throw ApiException.missing("找不到這個半成品");
+            throw ApiException.missing("查無此半成品");
         String name = req.name().trim();
         if (count("SELECT COUNT(*) FROM prep_item WHERE name = ? AND prep_id <> ?", name, id) > 0)
-            throw ApiException.conflict("已經有半成品叫「" + name + "」");
+            throw ApiException.conflict("半成品名稱「" + name + "」已存在");
         List<PrepLineRequest> lines = normalizeLines(id, req.ingredients());
         checkGraph(id, lines);
         try {
@@ -167,7 +167,7 @@ public class MaterialAdminService {
             jdbc.update("UPDATE prep_item SET name = ?, category = ?, unit_note = ?, unit_size = ?, unit_size_unit = ?, steps = ?, on_sale = ?, show_in_sale = ? WHERE prep_id = ?",
                     name, blank(req.category()), blank(req.unitNote()), req.unitSize(), sizeUnit, blank(req.steps()), active(req.onSale(), req.showInSale()), active(req.onSale(), req.showInSale()), id);
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("已經有半成品叫「" + name + "」");
+            throw ApiException.conflict("半成品名稱「" + name + "」已存在");
         }
         jdbc.update("DELETE FROM prep_item_ingredient WHERE prep_id = ?", id);
         writeLines(id, lines);
@@ -179,15 +179,15 @@ public class MaterialAdminService {
         List<PrepLineRequest> lines = input == null ? List.of() : input;
         Set<Long> inv = new HashSet<>(), sub = new HashSet<>();
         for (PrepLineRequest l : lines) {
-            if (l == null) throw ApiException.bad("材料清單有空白的列");
-            if ((l.inventoryId() == null) == (l.subPrepId() == null)) throw ApiException.bad("每項材料要選一個原料或一個半成品");
+            if (l == null) throw ApiException.bad("材料清單含有空白列");
+            if ((l.inventoryId() == null) == (l.subPrepId() == null)) throw ApiException.bad("每項材料須選擇一項原料或半成品");
             if (l.inventoryId() != null) {
-                if (!inv.add(l.inventoryId())) throw ApiException.bad("同一個原料不能列兩次");
-                if (count("SELECT COUNT(*) FROM inventory WHERE inventory_id = ?", l.inventoryId()) == 0) throw ApiException.bad("找不到材料裡的原料");
+                if (!inv.add(l.inventoryId())) throw ApiException.bad("同一原料不可重複列出");
+                if (count("SELECT COUNT(*) FROM inventory WHERE inventory_id = ?", l.inventoryId()) == 0) throw ApiException.bad("查無材料中的原料");
             } else {
-                if (Objects.equals(l.subPrepId(), selfId)) throw ApiException.bad("半成品不能用自己做");
-                if (!sub.add(l.subPrepId())) throw ApiException.bad("同一個半成品不能列兩次");
-                if (count("SELECT COUNT(*) FROM prep_item WHERE prep_id = ?", l.subPrepId()) == 0) throw ApiException.bad("找不到材料裡的半成品");
+                if (Objects.equals(l.subPrepId(), selfId)) throw ApiException.bad("半成品不可以自身作為材料");
+                if (!sub.add(l.subPrepId())) throw ApiException.bad("同一半成品不可重複列出");
+                if (count("SELECT COUNT(*) FROM prep_item WHERE prep_id = ?", l.subPrepId()) == 0) throw ApiException.bad("查無材料中的半成品");
             }
         }
         return lines;
@@ -215,8 +215,8 @@ public class MaterialAdminService {
         for (Long node : children.keySet()) depthOf(node, children, depth, new LinkedHashSet<>(), names);
         for (var e : depth.entrySet()) {
             if (e.getValue() > MAX_PREP_DEPTH) {
-                throw ApiException.bad("半成品最多 " + MAX_PREP_DEPTH + " 層（半成品用半成品做），「"
-                        + names.getOrDefault(e.getKey(), "?") + "」會變成 " + e.getValue() + " 層");
+                throw ApiException.bad("半成品最多 " + MAX_PREP_DEPTH + " 層（半成品以半成品製作），「"
+                        + names.getOrDefault(e.getKey(), "?") + "」將變為 " + e.getValue() + " 層");
             }
         }
     }
@@ -229,7 +229,7 @@ public class MaterialAdminService {
             boolean on = false;
             for (Long p : path) { if (p == node) on = true; if (on) loop.add(names.getOrDefault(p, "?")); }
             loop.add(names.getOrDefault(node, "?"));
-            throw ApiException.bad("半成品不能繞圈：" + String.join(" → ", loop));
+            throw ApiException.bad("半成品不可形成循環引用：" + String.join(" → ", loop));
         }
         int max = 0;
         for (Long c : children.getOrDefault(node, Set.of())) max = Math.max(max, depthOf(c, children, memo, path, names));
@@ -289,8 +289,8 @@ public class MaterialAdminService {
     static String sizeUnit(BigDecimal size, String unit) {
         String u = blank(unit);
         if (size == null && u == null) return null;
-        if (size == null || u == null) throw ApiException.bad("每單位大小要填數字和單位（公克或毫升）");
-        if (!u.equals("g") && !u.equals("ml")) throw ApiException.bad("每單位大小的單位只能是公克（g）或毫升（ml）");
+        if (size == null || u == null) throw ApiException.bad("每單位大小須填寫數值與單位（公克或毫升）");
+        if (!u.equals("g") && !u.equals("ml")) throw ApiException.bad("每單位大小的單位僅限公克（g）或毫升（ml）");
         return u;
     }
 

@@ -11,18 +11,18 @@ public final class ShiftStaffDtos {
     private ShiftStaffDtos() {}
 
     /** 上班／下班打卡：選名字，並輸入本人的打卡密碼（064）。 */
-    public record Clock(@NotNull Long staffId, @NotBlank(message = "請輸入打卡密碼") @Size(max = 6, message = "打卡密碼是 4～6 位數字") String pin) {}
+    public record Clock(@NotNull Long staffId, @NotBlank(message = "請輸入打卡密碼") @Size(max = 6, message = "打卡密碼須為 4～6 位數字") String pin) {}
 
     /** 店長修改打卡時間；clockOutAt 為 null 代表改回「還在班」。reason：修改原因（064，一定要填，會留紀錄）。 */
     public record Update(@NotNull LocalDateTime clockInAt, LocalDateTime clockOutAt,
-                         @NotBlank(message = "請填寫修改原因") @Size(max = 100, message = "修改原因最多 100 個字") String reason) {}
+                         @NotBlank(message = "請填寫修改原因") @Size(max = 100, message = "修改原因最多 100 字") String reason) {}
 
     /** 員工設定自己的打卡密碼：password＝自己的登入密碼（確認是本人），pin＝4～6 位數字。 */
     public record PinSet(@NotBlank(message = "請輸入登入密碼") String password,
-                         @NotBlank(message = "請輸入打卡密碼") @Size(max = 6, message = "打卡密碼是 4～6 位數字") String pin) {}
+                         @NotBlank(message = "請輸入打卡密碼") @Size(max = 6, message = "打卡密碼須為 4～6 位數字") String pin) {}
 
     /** 店長重設員工的打卡密碼：要填原因。 */
-    public record PinReset(@NotBlank(message = "請填寫原因") @Size(max = 100, message = "原因最多 100 個字") String reason) {}
+    public record PinReset(@NotBlank(message = "請填寫原因") @Size(max = 100, message = "原因最多 100 字") String reason) {}
 
     /**
      * 打卡修改紀錄（064）。action：UPDATE 修改時間、DELETE 刪除紀錄、PIN_RESET 重設打卡密碼。

@@ -76,7 +76,7 @@ public class HereService {
             .retrieve().body(JsonNode.class));
         JsonNode item = body == null ? null : body.path("items").path(0);
         if (item == null || item.isMissingNode() || item.path("position").isMissingNode())
-            throw ApiException.missing("地圖找不到這個地址，請在地圖上手動設定位置");
+            throw ApiException.missing("地圖無法找到此地址，請於地圖上手動設定位置");
         boolean exact = "houseNumber".equals(item.path("resultType").asText());
         double score = item.path("scoring").path("queryScore").asDouble(0);
         return new GeoResult(coordinate(item.path("position").path("lat")), coordinate(item.path("position").path("lng")),
@@ -109,7 +109,7 @@ public class HereService {
             .retrieve().body(JsonNode.class));
         JsonNode route = body == null ? null : body.path("routes").path(0);
         if (route == null || route.isMissingNode())
-            throw ApiException.bad("找不到可行的機車路線，請確認送達位置");
+            throw ApiException.bad("查無可行的機車路線，請確認送達位置");
         int distance = 0;
         var polylines = new ArrayList<String>();
         for (JsonNode section : route.path("sections")) {
@@ -133,13 +133,13 @@ public class HereService {
         } catch (RestClientResponseException ex) {
             log.warn("HERE API 回應 {}", ex.getStatusCode().value());
             if (ex.getStatusCode().value() == 401 || ex.getStatusCode().value() == 403)
-                throw new ApiException(HttpStatus.BAD_GATEWAY, "HERE key 無效或沒有權限，請檢查 HERE_API_KEY");
+                throw new ApiException(HttpStatus.BAD_GATEWAY, "HERE key 無效或權限不足，請檢查 HERE_API_KEY");
             if (ex.getStatusCode().value() == 429)
                 throw new ApiException(HttpStatus.BAD_GATEWAY, "地圖服務使用量已達上限，請稍後再試");
             throw new ApiException(HttpStatus.BAD_GATEWAY, "地圖服務暫時無法使用，請稍後再試");
         } catch (RestClientException ex) {
             log.warn("HERE API 連線失敗：{}", ex.getClass().getSimpleName());
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "無法連線到地圖服務，請確認網路後重試");
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "無法連線至地圖服務，請確認網路連線後重試");
         }
     }
 

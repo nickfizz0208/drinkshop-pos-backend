@@ -162,7 +162,7 @@ class MaterialAdminApiTest {
         // 茶凍改用 C：繞圈
         send(put("/api/hq-materials/preps/1"),"{\"name\":\"茶凍\",\"ingredients\":[{\"subPrepId\":"+c+",\"qty\":1}]}")
             .andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.message",containsString("繞圈")));
+            .andExpect(jsonPath("$.message",containsString("循環引用")));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM prep_item_ingredient WHERE prep_id=1",Integer.class));
     }
 

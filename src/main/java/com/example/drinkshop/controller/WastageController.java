@@ -55,7 +55,8 @@ public class WastageController {
                 request.inventoryId(),
                 request.wastageQty(),
                 request.reason(),
-                staffId
+                staffId,
+                Boolean.TRUE.equals(request.fromWarehouse())
         );
         return ResponseEntity.ok(inventory);
     }

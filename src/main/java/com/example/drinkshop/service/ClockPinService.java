@@ -44,16 +44,16 @@ public class ClockPinService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Check check(long staffId, String pin) {
         var rows = pos.rows("SELECT clock_pin_hash, clock_pin_failed, clock_pin_locked_until FROM staff_account WHERE staff_id=? FOR UPDATE", staffId);
-        if (rows.isEmpty()) return new Check(false, HttpStatus.BAD_REQUEST, "找不到這位員工");
+        if (rows.isEmpty()) return new Check(false, HttpStatus.BAD_REQUEST, "查無此員工");
         var row = rows.getFirst();
         String hash = (String) row.get("clock_pin_hash");
         if (hash == null)
-            return new Check(false, HttpStatus.CONFLICT, "還沒設定打卡密碼：請用自己的帳號登入，到「打卡」頁設定後再打卡");
+            return new Check(false, HttpStatus.CONFLICT, "尚未設定打卡密碼：請以本人帳號登入，至「打卡」頁設定後再打卡");
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime lockedUntil = dateTime(row.get("clock_pin_locked_until"));
         if (lockedUntil != null && lockedUntil.isAfter(now)) {
             long minutes = Math.max(1, (Duration.between(now, lockedUntil).getSeconds() + 59) / 60);
-            return new Check(false, HttpStatus.TOO_MANY_REQUESTS, "打卡密碼錯太多次，請 " + minutes + " 分鐘後再試，或請店長協助");
+            return new Check(false, HttpStatus.TOO_MANY_REQUESTS, "打卡密碼錯誤次數過多，請於 " + minutes + " 分鐘後再試，或洽店長協助");
         }
         if (pin != null && passwords.matches(pin, hash)) {
             pos.update("UPDATE staff_account SET clock_pin_failed=0, clock_pin_locked_until=NULL WHERE staff_id=?", staffId);
@@ -63,17 +63,17 @@ public class ClockPinService {
         if (failed >= MAX_FAILED) {
             pos.update("UPDATE staff_account SET clock_pin_failed=0, clock_pin_locked_until=? WHERE staff_id=?",
                 now.plusMinutes(LOCK_MINUTES), staffId);
-            return new Check(false, HttpStatus.TOO_MANY_REQUESTS, "打卡密碼錯太多次，已鎖 " + LOCK_MINUTES + " 分鐘");
+            return new Check(false, HttpStatus.TOO_MANY_REQUESTS, "打卡密碼錯誤次數過多，已鎖定 " + LOCK_MINUTES + " 分鐘");
         }
         pos.update("UPDATE staff_account SET clock_pin_failed=? WHERE staff_id=?", failed, staffId);
-        return new Check(false, HttpStatus.BAD_REQUEST, "打卡密碼錯誤，還可以再試 " + (MAX_FAILED - failed) + " 次");
+        return new Check(false, HttpStatus.BAD_REQUEST, "打卡密碼錯誤，尚可嘗試 " + (MAX_FAILED - failed) + " 次");
     }
 
     /** 員工設定自己的打卡密碼：個人帳號、要再輸入登入密碼。 */
     @Transactional
     public void setOwn(Staff me, String password, String pin) {
         if ("POS".equals(me.level()) || "POS_BACK".equals(me.level()) || "HQ".equals(me.level()))
-            throw ApiException.forbidden("請用員工自己的帳號設定打卡密碼");
+            throw ApiException.forbidden("請以員工本人帳號設定打卡密碼");
         if (password == null || !passwords.matches(password, me.passwordHash()))
             throw ApiException.bad("登入密碼不正確");
         validate(pin);
@@ -95,7 +95,7 @@ public class ClockPinService {
 
     /** 4～6 位數字；不能全部同一個數字，也不能是連號（1234、987654）。 */
     static void validate(String pin) {
-        if (pin == null || !pin.matches("[0-9]{4,6}")) throw ApiException.bad("打卡密碼要是 4～6 位數字");
+        if (pin == null || !pin.matches("[0-9]{4,6}")) throw ApiException.bad("打卡密碼須為 4～6 位數字");
         boolean same = pin.chars().distinct().count() == 1;
         boolean up = true, down = true;
         for (int i = 1; i < pin.length(); i++) {
@@ -103,7 +103,7 @@ public class ClockPinService {
             if (d != 1) up = false;
             if (d != -1) down = false;
         }
-        if (same || up || down) throw ApiException.bad("打卡密碼太好猜（例如 0000、1234），請換一組");
+        if (same || up || down) throw ApiException.bad("打卡密碼過於簡單（例如 0000、1234），請更換");
     }
 
     private static LocalDateTime dateTime(Object value) {

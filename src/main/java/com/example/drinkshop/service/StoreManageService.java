@@ -95,12 +95,12 @@ public class StoreManageService {
         String level = settable(req.level());
         checkPassword(req.password(), username);
         if (count("SELECT COUNT(*) FROM staff_account WHERE LOWER(username) = ?", username.toLowerCase(Locale.ROOT)) > 0)
-            throw ApiException.conflict("帳號「" + username + "」已經有人使用");
+            throw ApiException.conflict("帳號「" + username + "」已被使用");
         try {
             jdbc.update("INSERT INTO staff_account (store_id, username, password_hash, name, level, active, created_at) VALUES (?, ?, ?, ?, ?, TRUE, ?)",
                     store, username, passwords.encode(req.password()), name, level, Timestamp.valueOf(LocalDateTime.now(clock)));
         } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("帳號「" + username + "」已經有人使用");
+            throw ApiException.conflict("帳號「" + username + "」已被使用");
         }
         long id = jdbc.queryForObject("SELECT staff_id FROM staff_account WHERE username = ?", Long.class, username);
         log(store, "新增員工帳號：" + username + "（" + name + "，" + LABELS.get(level) + "）", manager);
@@ -112,7 +112,7 @@ public class StoreManageService {
         long store = storeOf(manager);
         var old = lock(store, staffId);
         String name = req.name().trim();
-        if (isShared(old.level())) throw ApiException.forbidden("POS 帳號只能重設密碼");
+        if (isShared(old.level())) throw ApiException.forbidden("POS 帳號僅可重設密碼");
         String level = settable(req.level());
         var changes = new ArrayList<String>();
         if (!name.equals(old.name())) changes.add("姓名 " + old.name() + " → " + name);
@@ -128,14 +128,14 @@ public class StoreManageService {
     public StaffRow setActive(Staff manager, long staffId, SetActive req) {
         long store = storeOf(manager);
         var old = lock(store, staffId);
-        if (isShared(old.level())) throw ApiException.forbidden("POS 帳號只能重設密碼");
+        if (isShared(old.level())) throw ApiException.forbidden("POS 帳號僅可重設密碼");
         boolean active = req.active();
         if (old.active() == active) return old;
         String reason = req.reason() == null || req.reason().isBlank() ? null : req.reason().trim();
-        if (!active && reason == null) throw ApiException.bad("停用帳號請寫原因");
+        if (!active && reason == null) throw ApiException.bad("停用帳號請填寫原因");
         if (active) {
             requireStoreActive(store);
-            if ("TRAINEE".equals(old.level())) throw ApiException.bad("新進帳號請先改成店員再恢復");
+            if ("TRAINEE".equals(old.level())) throw ApiException.bad("新進帳號請先變更為店員後再恢復");
         }
         jdbc.update("UPDATE staff_account SET active = ? WHERE staff_id = ?", active, staffId);
         String who = old.username() + "（" + old.name() + "）";
@@ -156,39 +156,39 @@ public class StoreManageService {
     // ---------- 內部 ----------
 
     private long storeOf(Staff actor) {
-        if (!"MANAGER".equals(actor.level())) throw ApiException.forbidden("店面管理只限店長");
+        if (!"MANAGER".equals(actor.level())) throw ApiException.forbidden("店面管理僅限店長使用");
         return stores.of(actor).id();
     }
 
     private void requireStoreActive(long store) {
         if (count("SELECT COUNT(*) FROM store WHERE store_id = ? AND active = TRUE", store) == 0)
-            throw ApiException.conflict("這間分店已停用");
+            throw ApiException.conflict("此分店已停用");
     }
 
     private static String settable(String level) {
         String l = level == null ? "" : level.trim().toUpperCase(Locale.ROOT);
-        if (!SETTABLE.containsKey(l)) throw ApiException.bad("只能新增店員帳號（POS 帳號由總部建分店時一起建立）");
+        if (!SETTABLE.containsKey(l)) throw ApiException.bad("僅可新增店員帳號（POS 帳號由總部建立分店時一併建立）");
         return l;
     }
 
     private static boolean isShared(String level) { return "POS".equals(level) || "POS_BACK".equals(level); }
 
     private static void checkPassword(String password, String username) {
-        if (!password.matches(".*[A-Za-z].*") || !password.matches(".*[0-9].*")) throw ApiException.bad("密碼要同時有英文和數字");
-        if (password.toLowerCase(Locale.ROOT).contains(username.toLowerCase(Locale.ROOT))) throw ApiException.bad("密碼不能包含帳號");
+        if (!password.matches(".*[A-Za-z].*") || !password.matches(".*[0-9].*")) throw ApiException.bad("密碼須同時包含英文及數字");
+        if (password.toLowerCase(Locale.ROOT).contains(username.toLowerCase(Locale.ROOT))) throw ApiException.bad("密碼不得包含帳號");
     }
 
     /** 鎖住這間店店長管得到的這個帳號；別間店、店長、總部帳號都當作找不到。 */
     private StaffRow lock(long store, long staffId) {
         var ids = jdbc.queryForList("SELECT staff_id FROM staff_account WHERE staff_id = ? AND store_id = ? AND level IN ('TRAINEE', 'STAFF', 'POS', 'POS_BACK') FOR UPDATE",
                 Long.class, staffId, store);
-        if (ids.isEmpty()) throw ApiException.missing("這間店沒有這個員工帳號");
+        if (ids.isEmpty()) throw ApiException.missing("本分店無此員工帳號");
         return one(store, staffId);
     }
 
     private StaffRow one(long store, long staffId) {
         return staff0(store).stream().filter(r -> r.staffId() == staffId).findFirst()
-                .orElseThrow(() -> ApiException.missing("這間店沒有這個員工帳號"));
+                .orElseThrow(() -> ApiException.missing("本分店無此員工帳號"));
     }
 
     private List<StaffRow> staff0(long store) {

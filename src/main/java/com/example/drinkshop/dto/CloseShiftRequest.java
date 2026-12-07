@@ -16,7 +16,7 @@ public record CloseShiftRequest(
         LocalDate businessDate,
 
         // 關班實際清點現金總額（必填，大於等於 0）
-        @NotNull(message = "清點現金不能為空")
+        @NotNull(message = "清點現金不可為空")
         @DecimalMin(value = "0", message = "清點現金不可小於 0")
         @Digits(integer = 8, fraction = 2, message = "清點現金格式不正確")
         BigDecimal countedCash,

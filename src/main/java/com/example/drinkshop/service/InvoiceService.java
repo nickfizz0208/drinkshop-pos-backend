@@ -45,8 +45,8 @@ public class InvoiceService {
     public static InvoiceInfo normalize(InvoiceInfo info) {
         if (info == null) return null;
         String ban = blank(info.buyerBan()), carrier = blank(info.carrier()), donate = blank(info.donateCode());
-        if (donate != null && carrier != null) throw ApiException.bad("手機條碼和捐贈只能選一種");
-        if (donate != null && ban != null) throw ApiException.bad("打統編的發票不能捐贈");
+        if (donate != null && carrier != null) throw ApiException.bad("手機條碼與捐贈僅可擇一");
+        if (donate != null && ban != null) throw ApiException.bad("已填寫統一編號之發票不可捐贈");
         if (ban == null && carrier == null && donate == null) return null;
         return new InvoiceInfo(ban, carrier, donate);
     }
@@ -127,7 +127,7 @@ public class InvoiceService {
             rows = repo.rows("SELECT next_no FROM invoice_counter WHERE track=? FOR UPDATE", track);
         }
         int next = ((Number) rows.getFirst().get("next_no")).intValue();
-        if (next > 99_999_999) throw ApiException.conflict("模擬字軌 " + track + " 的號碼已經用完，請在設定換一個字軌");
+        if (next > 99_999_999) throw ApiException.conflict("模擬字軌 " + track + " 的號碼已用盡，請於設定中更換字軌");
         repo.update("UPDATE invoice_counter SET next_no=? WHERE track=?", next + 1, track);
         return track + String.format("%08d", next);
     }

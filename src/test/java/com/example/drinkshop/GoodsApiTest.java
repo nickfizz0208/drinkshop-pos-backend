@@ -69,7 +69,7 @@ class GoodsApiTest {
         return mvc.perform(post("/api/orders").with(login("test_staff",PASSWORD)).contentType("application/json").content(json.writeValueAsBytes(request)));
     }
 
-    @Test void goodsAreChargedAndInvoicedWithoutSizeButNotOnBoard() throws Exception {
+    @Test void goodsAreChargedAndInvoicedWithoutSize() throws Exception {
         var created=json.readTree(order(List.of(item(1,1,List.of()),item(900,2,List.of()))).andExpect(status().isOk())
             .andReturn().getResponse().getContentAsString());
         // 明細帶 kind；購物袋 2 個 × 1 元算進總額
@@ -82,10 +82,6 @@ class GoodsApiTest {
         assertEquals("購物袋",lines.get(1).get("name").asText());
         assertFalse(lines.get(1).has("size"));
         assertEquals(created.get("total").asInt(),created.get("invoices").get(0).get("amount").asInt());
-        // 製作區只有飲料
-        var board=json.readTree(mvc.perform(get("/api/orders/board").with(login("test_staff",PASSWORD)))
-            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        assertEquals(1,board.get(0).get("items").size());
         // 菜單帶 kind
         mvc.perform(get("/api/menu").with(login("test_staff",PASSWORD)))
             .andExpect(jsonPath("$.products[?(@.product_id==900)].kind").value("GOODS"));

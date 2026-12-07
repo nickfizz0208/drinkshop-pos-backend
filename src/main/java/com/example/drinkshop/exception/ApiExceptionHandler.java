@@ -43,11 +43,11 @@ public class ApiExceptionHandler {
         Throwable cause = ex.getCause();
         if (cause instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException u) {
             log.warn("Unknown JSON property: {}", u.getPropertyName());
-            return error(400, "後端不認得欄位「" + u.getPropertyName() + "」，請確認後端已更新並重新啟動");
+            return error(400, "後端無法辨識欄位「" + u.getPropertyName() + "」，請確認後端已更新並重新啟動");
         }
         if (cause instanceof com.fasterxml.jackson.databind.exc.MismatchedInputException m && !m.getPath().isEmpty()) {
             String name = m.getPath().get(m.getPath().size() - 1).getFieldName();
-            if (name != null) return error(400, "欄位「" + name + "」的格式不對");
+            if (name != null) return error(400, "欄位「" + name + "」的格式錯誤");
         }
         return error(400, INVALID);
     }
@@ -59,7 +59,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
     ResponseEntity<?> missing(Exception ex) { return error(404, "找不到此 API"); }
     @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
-    ResponseEntity<?> method(Exception ex) { return error(405, "此 API 不支援這個 HTTP 方法"); }
+    ResponseEntity<?> method(Exception ex) { return error(405, "此 API 不支援此 HTTP 方法"); }
     @ExceptionHandler({DataIntegrityViolationException.class, TransientDataAccessException.class})
     ResponseEntity<?> database(Exception ex) {
         log.warn("Database constraint/concurrency conflict: {}", ex.getClass().getSimpleName());

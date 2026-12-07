@@ -23,5 +23,5 @@ public final class RouteDtos {
     public record Address(String label) {}
 
     /** 「只用於這張單」的地址：先轉座標再算路線。 */
-    public record AddressQuery(@NotBlank(message = "請填地址") @Size(max = 255, message = "地址最多 255 字") String address) {}
+    public record AddressQuery(@NotBlank(message = "請填寫地址") @Size(max = 255, message = "地址最多 255 字") String address) {}
 }

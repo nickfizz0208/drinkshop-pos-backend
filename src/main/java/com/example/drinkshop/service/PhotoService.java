@@ -28,8 +28,8 @@ public class PhotoService {
     public Map<String,Object> upload(long orderId,long itemId,MultipartFile file,String username) {
         orders.requireOrderOfStore(orderId,orders.actor(username));
         var item=repo.one("SELECT * FROM order_item WHERE order_id=? AND item_id=? FOR UPDATE",orderId,itemId);
-        if(!"WASTED".equals(item.get("status"))) throw ApiException.conflict("只有已授權損耗的明細可上傳照片");
-        if(item.get("photo_path")!=null) throw ApiException.conflict("此損耗已有一張照片，不能重複上傳");
+        if(!"WASTED".equals(item.get("status"))) throw ApiException.conflict("僅已授權損耗之明細可上傳照片");
+        if(item.get("photo_path")!=null) throw ApiException.conflict("此損耗已有照片，不可重複上傳");
         if(file.isEmpty() || file.getSize()>5L*1024*1024) throw ApiException.bad("請選擇 5 MB 以內的 JPEG 或 PNG 圖片");
         String filename=UUID.randomUUID()+".png";
         Path target=directory.resolve(filename);

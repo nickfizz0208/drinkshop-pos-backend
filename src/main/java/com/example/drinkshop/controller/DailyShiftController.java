@@ -56,7 +56,7 @@ public class DailyShiftController {
         try {
             shift = dailyShiftService.openShift(storeId, date, staffId, request.pettyCash(), request.rolesJson());
         } catch (IllegalStateException alreadyOpened) {
-            throw ApiException.conflict("今天已經開班，不可重複開班");
+            throw ApiException.conflict("今日已開班，不可重複開班");
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(shift);
     }
@@ -78,9 +78,9 @@ public class DailyShiftController {
         try {
             summary = dailyShiftService.closeShiftFromPos(storeId, date, staffId, request.countedCash(), request.diffReason());
         } catch (com.example.drinkshop.exception.ResourceNotFoundException notOpened) {
-            throw ApiException.conflict("今天還沒開班，不能關班");
+            throw ApiException.conflict("今日尚未開班，無法關班");
         } catch (IllegalStateException alreadyClosed) {
-            throw ApiException.conflict("今天已經關班，不可重複關班");
+            throw ApiException.conflict("今日已關班，不可重複關班");
         }
         return ResponseEntity.ok(summary);
     }
@@ -97,7 +97,7 @@ public class DailyShiftController {
             return ResponseEntity.ok(dailyShiftService.reopenShift(storeId, date));
         } catch (IllegalStateException notClosed) {
             boolean exists = posRepository.rows("SELECT 1 FROM daily_shift WHERE store_id=? AND business_date=?", storeId, date).size() > 0;
-            throw ApiException.conflict(exists ? "今天還在營業中，不用重新開班" : "今天還沒開班，請直接開班");
+            throw ApiException.conflict(exists ? "今日仍在營業中，無須重新開班" : "今日尚未開班，請直接執行開班");
         }
     }
 
@@ -105,6 +105,63 @@ public class DailyShiftController {
      * 查詢指定營業日的班次資訊
      * GET /api/daily-shifts/{businessDate}
      */
+    /** 對帳紀錄的一天：金額都是元；difference＝實點－應有（還沒清點是 null）。 */
+    public record ShiftHistoryRow(String businessDate, String status, java.math.BigDecimal pettyCash, java.math.BigDecimal revenue,
+                                  Integer cups, java.math.BigDecimal expectedCash, java.math.BigDecimal countedCash,
+                                  java.math.BigDecimal difference, String diffReason, boolean systemClose, boolean needsCount,
+                                  String openedByName, String openedAt, String closedByName, String closedAt) {}
+
+    /**
+     * 店長的對帳紀錄：這間店某個月每一天的班次（新的在前），附開關班員工的名字。
+     * GET /api/daily-shifts/history?month=2026-11（沒給＝這個月）
+     * revenue＝當天各付款方式淨收款合計（已扣退款）；needsCount＝系統關班、還沒補記清點。
+     */
+    @GetMapping("/history")
+    public java.util.List<ShiftHistoryRow> history(@RequestParam(name = "month", required = false) String month) {
+        long storeId = stores.id();
+        java.time.YearMonth ym;
+        try { ym = month == null || month.isBlank() ? java.time.YearMonth.from(days.today(storeId)) : java.time.YearMonth.parse(month.trim()); }
+        catch (java.time.format.DateTimeParseException bad) { throw ApiException.bad("月份格式須為 YYYY-MM，例如 2026-11"); }
+        var rows = posRepository.rows("""
+            SELECT d.business_date, d.status, d.petty_cash, d.cups, d.expected_cash, d.counted_cash, d.diff_reason,
+                   d.opened_at, d.closed_at, o.name AS opened_by_name, c.name AS closed_by_name,
+                   (SELECT COALESCE(SUM(p.paid_amount - p.refunded_amount), 0) FROM pos_order p
+                     WHERE p.store_id = d.store_id AND p.business_date = d.business_date AND p.payment IS NOT NULL) AS revenue
+            FROM daily_shift d
+            LEFT JOIN staff_account o ON o.staff_id = d.opened_by
+            LEFT JOIN staff_account c ON c.staff_id = d.closed_by
+            WHERE d.store_id = ? AND d.business_date BETWEEN ? AND ?
+            ORDER BY d.business_date DESC
+            """, storeId, ym.atDay(1), ym.atEndOfMonth());
+        var result = new java.util.ArrayList<ShiftHistoryRow>();
+        for (var r : rows) {
+            String status = (String) r.get("status");
+            String reason = (String) r.get("diff_reason");
+            var expected = decimal(r.get("expected_cash"));
+            var counted = decimal(r.get("counted_cash"));
+            boolean system = DailyShiftService.isSystemClose(reason);
+            boolean closed = "CLOSED".equals(status);
+            // 系統關班還沒補記：沒有實點，或原因還是系統關班的原文（舊資料可能先帶了實點）
+            boolean needsCount = closed && (counted == null
+                    || DailyShiftService.AUTO_CLOSE_REASON.equals(reason) || DailyShiftService.AUTO_CLOSE_TIMED_REASON.equals(reason));
+            var difference = closed && !needsCount && counted != null && expected != null ? counted.subtract(expected) : null;
+            result.add(new ShiftHistoryRow(String.valueOf(r.get("business_date")), status, decimal(r.get("petty_cash")),
+                    closed ? decimal(r.get("revenue")) : null, r.get("cups") == null ? null : ((Number) r.get("cups")).intValue(),
+                    expected, needsCount ? null : counted, difference, reason, system, needsCount,
+                    (String) r.get("opened_by_name"), time(r.get("opened_at")), (String) r.get("closed_by_name"), time(r.get("closed_at"))));
+        }
+        return result;
+    }
+    private static java.math.BigDecimal decimal(Object v) {
+        return v == null ? null : v instanceof java.math.BigDecimal b ? b : new java.math.BigDecimal(v.toString());
+    }
+    private static String time(Object v) {
+        if (v == null) return null;
+        String s = v instanceof java.sql.Timestamp t ? t.toLocalDateTime().toString() : v.toString();
+        s = s.replace('T', ' ');
+        return s.length() > 16 ? s.substring(0, 16) : s;
+    }
+
     @GetMapping("/{businessDate}")
     public ResponseEntity<DailyShift> getShift(
             @PathVariable("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate) {
@@ -123,7 +180,7 @@ public class DailyShiftController {
             Principal principal) {
         var staff = posRepository.staff(principal.getName()).filter(com.example.drinkshop.entity.Staff::active)
             .orElseThrow(() -> ApiException.forbidden("帳號已停用"));
-        if (!"MANAGER".equals(staff.level())) throw ApiException.forbidden("只有店長可確認清點");
+        if (!"MANAGER".equals(staff.level())) throw ApiException.forbidden("僅限店長確認清點");
         return dailyShiftService.reconcileCash(stores.id(), businessDate, staff.id(), request.countedCash(), request.diffReason());
     }
 

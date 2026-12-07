@@ -53,7 +53,7 @@ public class MemberService {
         String phone = request.phone().trim();
         long store = stores.id();
         if (members.existsByStoreIdAndPhone(store, phone))
-            throw ApiException.conflict("此電話已經是會員");
+            throw ApiException.conflict("此電話號碼已註冊為會員");
         checkLocation(request.lat(), request.lng());
         var member = new Member(store, phone, request.name().trim());
         apply(member, request.address(), request.lat(), request.lng(), request.note());
@@ -91,12 +91,12 @@ public class MemberService {
     public void delete(String phone, String username) {
         var staff = orders.actor(username);
         if (!Set.of("MANAGER").contains(staff.level()))
-            throw new ApiException(HttpStatus.FORBIDDEN, "只有店長可以刪除會員");
+            throw new ApiException(HttpStatus.FORBIDDEN, "僅限店長刪除會員");
         var member = find(phone);
         long orderCount = PosRepository.number(
                 pos.one("SELECT COUNT(*) AS c FROM pos_order WHERE store_id=? AND member_phone=?", member.getStoreId(), member.getPhone()), "c");
         if (orderCount > 0)
-            throw ApiException.conflict("此會員已有訂單紀錄，不能刪除");
+            throw ApiException.conflict("此會員已有訂單紀錄，無法刪除");
         members.delete(member);
     }
 
@@ -111,7 +111,7 @@ public class MemberService {
         String label = member.getAddress();
         if (member.getLat() == null) {
             if (member.getAddress() == null)
-                throw ApiException.bad("此會員沒有地址，請先補上地址或在地圖上設定位置");
+                throw ApiException.bad("此會員尚無地址，請先補填地址或於地圖上設定位置");
             var geo = here.geocode(member.getAddress(), origin());
             member.setLat(geo.lat());
             member.setLng(geo.lng());
@@ -146,7 +146,7 @@ public class MemberService {
         String p = phone == null ? "" : phone.trim();
         if (!p.matches(PHONE_PATTERN))
             throw ApiException.bad("電話格式不正確");
-        return members.findByStoreIdAndPhone(stores.id(), p).orElseThrow(() -> ApiException.missing("找不到此會員"));
+        return members.findByStoreIdAndPhone(stores.id(), p).orElseThrow(() -> ApiException.missing("查無此會員"));
     }
 
     private static boolean sameValue(BigDecimal a, BigDecimal b) {

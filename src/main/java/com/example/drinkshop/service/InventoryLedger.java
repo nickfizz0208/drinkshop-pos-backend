@@ -18,7 +18,8 @@ import java.util.List;
 /**
  * 即時帳面（068）：所有會改這間店帳面（store_inventory.book_qty）的動作都走這裡，
  * 鎖住那一列、改帳面、寫一筆 inventory_movement（變動前後、類型、來源單號、誰、什麼時候）。
- * - 取料扣、取料作廢加回、進貨收貨照實收數加、盤點校正成實點、手動校正／扣除。報廢不動帳面。
+ * - 取料扣、取料作廢加回、進貨收貨照實收數加、盤點校正成實點、手動校正／扣除。
+ *   報廢只有勾「從倉庫拿」的才扣（074）；已經取料拿出來的報廢不扣（取料時扣過了）。
  * - 帳面可以扣成負數（實際拿的比帳面多＝帳面不足），不擋第一線；店長補收貨或盤點後會恢復。
  * - 一定要在呼叫端的交易裡用；同一筆交易要改好幾項時，請依原料編號由小到大呼叫，避免死結。
  */
@@ -26,7 +27,7 @@ import java.util.List;
 public class InventoryLedger {
     public enum Type {
         WITHDRAW("取料"), WITHDRAW_VOID("取料作廢"), PURCHASE_RECEIVE("進貨收貨"),
-        COUNT("盤點校正"), MANUAL_SET("手動校正"), MANUAL_DEDUCT("手動扣除");
+        COUNT("盤點校正"), MANUAL_SET("手動校正"), MANUAL_DEDUCT("手動扣除"), WASTAGE("報廢（倉庫）");
         public final String label;
         Type(String label) { this.label = label; }
     }

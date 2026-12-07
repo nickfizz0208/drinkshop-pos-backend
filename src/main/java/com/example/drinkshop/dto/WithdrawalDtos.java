@@ -19,7 +19,7 @@ public final class WithdrawalDtos {
                       String note, boolean voided, String voidedByName, String voidedAt, String voidReason) {}
 
     public record Line(@NotNull @Positive Long inventoryId,
-                       @NotNull @DecimalMin(value = "0.01", message = "數量要大於 0")
+                       @NotNull @DecimalMin(value = "0.01", message = "數量須大於 0")
                        @Digits(integer = 10, fraction = 2, message = "數量最多小數 2 位") BigDecimal qty) {}
 
     /**
@@ -27,7 +27,7 @@ public final class WithdrawalDtos {
      */
     public record Create(Long staffId,
                          @Size(max = 100, message = "備註最多 100 字") String note,
-                         @NotEmpty(message = "請至少填一項原料") @Size(max = 50, message = "一次最多 50 項") List<@Valid @NotNull Line> lines) {}
+                         @NotEmpty(message = "請至少填寫一項原料") @Size(max = 50, message = "一次最多 50 項") List<@Valid @NotNull Line> lines) {}
 
-    public record VoidRequest(@NotBlank(message = "請填作廢原因") @Size(max = 100, message = "原因最多 100 字") String reason) {}
+    public record VoidRequest(@NotBlank(message = "請填寫作廢原因") @Size(max = 100, message = "原因最多 100 字") String reason) {}
 }

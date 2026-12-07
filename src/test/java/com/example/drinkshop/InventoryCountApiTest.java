@@ -110,7 +110,7 @@ class InventoryCountApiTest {
         count("c_manager", "{\"inventoryId\":1,\"countedQty\":34}", "較新的盤點");
 
         approve("c_manager", old).andExpect(status().isOk())
-                .andExpect(jsonPath("$.message").value("這筆盤點已確認"));
+                .andExpect(jsonPath("$.message").value("此筆盤點已確認"));
         assertBookQty(1, "34");
         assertEquals("[待店長審核] 實際備註 [店長已確認]",
                 jdbc.queryForObject("SELECT note FROM inventory_count WHERE count_id=?", String.class, old));
@@ -224,7 +224,7 @@ class InventoryCountApiTest {
                 .andExpect(jsonPath("$[0].allowDecimal").doesNotExist());
         // 盤點一律整數（開封、用到一半的不算）：任何原料填小數都拒絕，整批不記錄；95.00 視為整數可以
         submit("c_staff", "{\"requestId\":\"" + UUID.randomUUID() + "\",\"typeId\":1,\"lines\":[{\"inventoryId\":1,\"countedQty\":95},{\"inventoryId\":5,\"countedQty\":1.5}]}")
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("「奶料」實點數量只能填整數（開封、用到一半的不算）"));
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("「奶料」實點數量僅可填寫整數（已開封或部分使用者不計入）"));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_count", Integer.class));
         submit("c_staff", "{\"requestId\":\"" + UUID.randomUUID() + "\",\"typeId\":1,\"lines\":[{\"inventoryId\":5,\"countedQty\":2},{\"inventoryId\":1,\"countedQty\":95.00}]}")
                 .andExpect(status().isCreated());

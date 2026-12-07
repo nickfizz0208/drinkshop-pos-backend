@@ -16,7 +16,7 @@ public record OpenShiftRequest(
         LocalDate businessDate,
 
         // 開班起始備用金 / 零用金（必填，大於等於 0）
-        @NotNull(message = "開班零用金不能為空")
+        @NotNull(message = "開班零用金不可為空")
         @DecimalMin(value = "0", message = "零用金不可小於 0")
         @Digits(integer = 8, fraction = 2, message = "零用金格式不正確")
         BigDecimal pettyCash,

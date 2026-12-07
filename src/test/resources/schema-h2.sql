@@ -3,6 +3,9 @@
 
 -- 測試用：MySQL 的 DATE_FORMAT（報表用）
 CREATE ALIAS IF NOT EXISTS DATE_FORMAT FOR "com.example.drinkshop.H2Functions.dateFormat";
+CREATE ALIAS IF NOT EXISTS JSON_CONTAINS_PATH FOR "com.example.drinkshop.H2Functions.jsonContainsPath";
+CREATE ALIAS IF NOT EXISTS JSON_EXTRACT FOR "com.example.drinkshop.H2Functions.jsonExtract";
+CREATE ALIAS IF NOT EXISTS JSON_UNQUOTE FOR "com.example.drinkshop.H2Functions.jsonUnquote";
 
 -- 052：分店
 CREATE TABLE store (
@@ -320,6 +323,9 @@ CREATE TABLE custom_option (
   max_qty INT NOT NULL DEFAULT 1,
   sort_order INT NOT NULL DEFAULT 0,
   active BOOLEAN NOT NULL DEFAULT TRUE,
+  price_delta DECIMAL(10,2) NOT NULL DEFAULT 0,
+  sizes VARCHAR(30) NULL,
+  option_group VARCHAR(20) NULL,
   CHECK (max_qty BETWEEN 1 AND 5)
 );
 CREATE TABLE order_item_option (
@@ -328,6 +334,7 @@ CREATE TABLE order_item_option (
   option_id BIGINT NOT NULL,
   option_name VARCHAR(30) NOT NULL,
   qty INT NOT NULL DEFAULT 1,
+  price_at_order DECIMAL(10,2) NOT NULL DEFAULT 0,
   CONSTRAINT uq_order_item_option UNIQUE (item_id, option_id),
   FOREIGN KEY (item_id) REFERENCES order_item(item_id),
   FOREIGN KEY (option_id) REFERENCES custom_option(option_id),
@@ -484,6 +491,7 @@ CREATE TABLE raw_material_wastage (
   unit_cost DECIMAL(10,2) NULL,
   material_cost DECIMAL(10,2) NULL,
   reason VARCHAR(255) NOT NULL,
+  from_warehouse BOOLEAN NOT NULL DEFAULT FALSE,
   reported_by BIGINT NOT NULL,
   reported_at DATETIME(6) NOT NULL,
   CONSTRAINT fk_raw_wastage_shift FOREIGN KEY (store_id, business_date) REFERENCES daily_shift(store_id, business_date),
@@ -728,7 +736,7 @@ CREATE TABLE inventory_movement (
   CONSTRAINT fk_movement_inventory FOREIGN KEY (inventory_id) REFERENCES inventory (inventory_id),
   CONSTRAINT fk_movement_staff FOREIGN KEY (staff_id) REFERENCES staff_account (staff_id),
   CONSTRAINT chk_movement_type CHECK (movement_type IN
-    ('WITHDRAW', 'WITHDRAW_VOID', 'PURCHASE_RECEIVE', 'COUNT', 'MANUAL_SET', 'MANUAL_DEDUCT')),
+    ('WITHDRAW', 'WITHDRAW_VOID', 'PURCHASE_RECEIVE', 'COUNT', 'MANUAL_SET', 'MANUAL_DEDUCT', 'WASTAGE')),
   CONSTRAINT chk_movement_math CHECK (book_after = book_before + qty_change)
 );
 CREATE INDEX idx_movement_item ON inventory_movement (store_id, inventory_id, created_at);

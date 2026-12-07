@@ -44,9 +44,9 @@ public class RecipeService {
         boolean includeArchived = archived && isHq(staff);
         String kw = blankToNull(keyword), cat = blankToNull(category);
         if (kw != null && kw.length() > 50)
-            throw ApiException.bad("搜尋字最多 50 個字");
+            throw ApiException.bad("搜尋關鍵字最多 50 字");
         if (cat != null && cat.length() > 30)
-            throw ApiException.bad("分類名稱最多 30 個字");
+            throw ApiException.bad("分類名稱最多 30 字");
         var withRecipe = productRepo.productIdsWithRecipe();
         return productRepo.search(visibleLevels(staff), kw, cat, includeArchived).stream()
                 .map(p -> new RecipeSummary(p.productId(), p.name(), p.category(),
@@ -63,17 +63,17 @@ public class RecipeService {
         var staff = staff(username);
         // 不存在、已封存：404（總部看得到封存的，「顯示封存」時要能打開）
         var p = productRepo.findById(productId).filter(x -> x.onSale() || isHq(staff))
-                .orElseThrow(() -> ApiException.missing("找不到這個飲品"));
+                .orElseThrow(() -> ApiException.missing("查無此飲品"));
         // 帳號等級是不認得的值（拼錯、空白）：403
         if (staff.level().isEmpty())
-            throw ApiException.forbidden("你的帳號不能查看配方");
+            throw ApiException.forbidden("您的帳號無權查看配方");
         return detail(p, staff);
     }
 
     public List<MaterialOption> materialOptions(String username) {
         var editor = staff(username);
         if (!editor.active() || editor.level().orElse(null) != StaffLevel.HQ)
-            throw ApiException.forbidden("只有總部帳號可以查詢全部可選材料");
+            throw ApiException.forbidden("僅限總部帳號查詢全部可選材料");
         List<MaterialOption> options = new ArrayList<>();
         for (var r : productRepo.materialOptions()) {
             var kind = MaterialKind.valueOf(String.valueOf(r.get("kind")));
@@ -90,9 +90,9 @@ public class RecipeService {
         var editor = staff(username);
         var level = editor.level().orElse(null);
         if (!editor.active() || (level != StaffLevel.MANAGER && level != StaffLevel.HQ))
-            throw ApiException.forbidden("只有店長及總部帳號可以編輯配方");
+            throw ApiException.forbidden("僅限店長及總部帳號編輯配方");
         var product = productRepo.findLocked(productId).filter(x -> x.onSale() || level == StaffLevel.HQ)
-            .orElseThrow(() -> ApiException.missing("找不到這個飲品"));
+            .orElseThrow(() -> ApiException.missing("查無此飲品"));
         var current = detail(product, editor);
 
         Map<MaterialKey, MaterialPortions> requested = new LinkedHashMap<>();
@@ -124,7 +124,7 @@ public class RecipeService {
             if (!isHq) throw ApiException.bad("無法編輯配方以外的材料");
             for (var line : requested.values()) {
                 if (!productRepo.materialExists(line.id(), line.kind() == MaterialKind.PREP))
-                    throw ApiException.bad("找不到這項材料");
+                    throw ApiException.bad("查無此材料");
                 toAdd.add(line);
                 desired.add(line);
             }

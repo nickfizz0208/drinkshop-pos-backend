@@ -68,7 +68,7 @@ class HqMenuApiTest {
 
         // 用料只能選一個、每杯上限 1～5、名稱不能重複
         send(post("/api/hq-materials/toppings"),"{\"name\":\"壞料\",\"price\":15,\"prepId\":1,\"inventoryId\":3,\"maxQty\":3}")
-            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("請選一個原料或半成品當用料"));
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("請選擇一項原料或半成品作為用料"));
         send(post("/api/hq-materials/toppings"),"{\"name\":\"壞料\",\"price\":15,\"inventoryId\":3,\"maxQty\":9}")
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("每杯最多 5 份"));
         send(post("/api/hq-materials/toppings"),"{\"name\":\"珍珠\",\"price\":15,\"inventoryId\":3,\"maxQty\":1}")
@@ -103,6 +103,18 @@ class HqMenuApiTest {
     }
 
     @Test
+    void hqSetsCategoryMain() throws Exception {
+        send(put("/api/hq-materials/products/1/main"),"{\"main\":true}").andExpect(status().isOk()).andExpect(jsonPath("$.main").value(true));
+        assertTrue(jdbc.queryForObject("SELECT main FROM product WHERE product_id=1",Boolean.class));
+        mvc.perform(get("/api/hq-materials/products/1/prices").with(login("m_hq",PASSWORD))).andExpect(jsonPath("$.main").value(true));
+        send(put("/api/hq-materials/products/1/main"),"{\"main\":false}").andExpect(status().isOk()).andExpect(jsonPath("$.main").value(false));
+        send(put("/api/hq-materials/products/1/main"),"{}").andExpect(status().isBadRequest());
+        send(put("/api/hq-materials/products/99999/main"),"{\"main\":true}").andExpect(status().isNotFound());
+        mvc.perform(put("/api/hq-materials/products/1/main").with(login("m_mgr",PASSWORD))
+            .contentType(MediaType.APPLICATION_JSON).content("{\"main\":true}")).andExpect(status().isForbidden());
+    }
+
+    @Test
     void rulesCreateUpdateToggleDelete() throws Exception {
         // 舊格式規則照樣列出，但標成不能編輯
         mvc.perform(get("/api/hq-materials/rules").with(login("m_hq",PASSWORD)))
@@ -125,15 +137,15 @@ class HqMenuApiTest {
 
         // 驗證：互斥至少 2 種、上限 1～5、固定的溫度冰量要在條件裡、分類和加料要存在
         send(post("/api/hq-materials/rules"),"{\"type\":\"MUTEX\",\"toppingIds\":[1],\"message\":\"x\"}")
-            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("互斥至少要選 2 種加料"));
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("互斥規則至少須選擇 2 種加料"));
         send(post("/api/hq-materials/rules"),"{\"type\":\"MAX_COUNT\",\"maxDistinct\":9,\"message\":\"x\"}")
             .andExpect(status().isBadRequest());
         send(post("/api/hq-materials/rules"),"{\"type\":\"AUTO_ADJUST\",\"tempIceIn\":[\"HOT\"],\"setTempIce\":\"NORMAL\",\"message\":\"x\"}")
             .andExpect(status().isBadRequest());
         send(post("/api/hq-materials/rules"),"{\"type\":\"AUTO_ADJUST\",\"category\":\"不存在\",\"setSugar\":\"S5\",\"message\":\"x\"}")
-            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("找不到飲品分類「不存在」"));
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("查無飲品分類「不存在」"));
         send(post("/api/hq-materials/rules"),"{\"type\":\"FORBID\",\"toppingIds\":[999],\"message\":\"x\"}")
-            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("找不到選的加料"));
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("查無所選加料"));
 
         // 修改（換類型）、停用、啟用、刪除
         send(put("/api/hq-materials/rules/"+id),"{\"type\":\"MAX_COUNT\",\"maxDistinct\":2,\"message\":\"最多兩種\",\"enabled\":false}")

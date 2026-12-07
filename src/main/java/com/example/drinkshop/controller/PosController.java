@@ -81,8 +81,8 @@ public class PosController {
                 +" CASE WHEN "+SaleStatusRepository.productOnlySoldOut(store,today)+" THEN 'SOLD_OUT' ELSE 'STOPPED' END AS availability"
                 +" FROM product p WHERE NOT ("+SaleStatusRepository.productSellable(store,today)+") ORDER BY p.product_id"),
             "toppings",repo.rows("SELECT t.topping_id,t.name,t.price,t.max_qty,t.free FROM topping t WHERE "+SaleStatusRepository.toppingSellable(store,today)+" ORDER BY t.topping_id"),
-            // 客製選項（041）：不用錢，照 sort_order 排
-            "options",repo.rows("SELECT option_id,name,max_qty FROM custom_option WHERE active=TRUE ORDER BY sort_order,option_id"));
+            // 客製選項（041）：price_delta 每份加減多少（075），sizes 只有這些容量能選，option_group 同一組只能選一個
+            "options",repo.rows("SELECT option_id,name,max_qty,price_delta,sizes,option_group FROM custom_option WHERE active=TRUE ORDER BY sort_order,option_id"));
     }
     @GetMapping("/rules")
     List<Map<String,Object>> rules() {
@@ -100,11 +100,6 @@ public class PosController {
             +"(SELECT c.name FROM staff_account c WHERE c.staff_id=pos_order.cashier_staff_id) AS cashier_name"
             +" FROM pos_order WHERE store_id=? AND business_date=? ORDER BY order_id DESC",
             stores.id(),date==null?days.today(stores.id()):date);
-    }
-    // 製作區畫面（071）：今天最近的訂單和每杯的甜度冰量，新的在前。只讀，不改訂單狀態；取消的單、取消的杯也回傳，畫面會劃掉。
-    @GetMapping("/orders/board")
-    List<Map<String,Object>> board(@RequestParam(name = "limit", defaultValue = "24") int limit) {
-        return repo.board(stores.id(),days.today(stores.id()),Math.max(1,Math.min(limit,60)));
     }
     @GetMapping("/orders/{id}")
     Map<String,Object> detail(@PathVariable("id") long id) { orders.requireOrderOfStore(id); return repo.detail(id); }

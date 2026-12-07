@@ -59,7 +59,7 @@ public class PurchaseService {
         long store = requireManagerStore(manager);
         var ids = new HashSet<Long>();
         for (var line : req.lines())
-            if (!ids.add(line.inventoryId())) throw ApiException.bad("同一項原料在一張申請單只能出現一次");
+            if (!ids.add(line.inventoryId())) throw ApiException.bad("同一原料於單張申請單中僅可出現一次");
         var active = new HashSet<Long>();
         for (var item : items()) active.add(item.inventoryId());
         for (var line : req.lines()) {
@@ -91,7 +91,7 @@ public class PurchaseService {
     @Transactional
     public Request cancel(long id, Staff manager) {
         long store = requireManagerStore(manager);
-        lock(id, store, "PENDING", "總部已經處理，不能取消");
+        lock(id, store, "PENDING", "總部已處理，無法取消");
         jdbc.update("UPDATE purchase_request SET status = 'CANCELLED' WHERE request_id = ?", id);
         return one(id);
     }
@@ -100,15 +100,15 @@ public class PurchaseService {
     @Transactional
     public Request receive(long id, Receive req, Staff manager) {
         long store = requireManagerStore(manager);
-        lock(id, store, "SHIPPED", "總部還沒出貨，或已經確認收貨了");
+        lock(id, store, "SHIPPED", "總部尚未出貨，或已確認收貨");
         var given = new HashMap<Long, BigDecimal>();
         if (req.lines() != null) for (var line : req.lines())
-            if (given.put(line.lineId(), line.receivedQty()) != null) throw ApiException.bad("同一項只能填一次");
+            if (given.put(line.lineId(), line.receivedQty()) != null) throw ApiException.bad("同一品項僅可填寫一次");
         // 照原料編號順序處理：加帳面時依序鎖，避免死結
         var lines = jdbc.queryForList("SELECT line_id, inventory_id, approved_qty FROM purchase_request_line WHERE request_id = ? ORDER BY inventory_id, line_id", id);
         var lineIds = new HashSet<Long>();
         for (var row : lines) lineIds.add(((Number) row.get("line_id")).longValue());
-        for (long lineId : given.keySet()) if (!lineIds.contains(lineId)) throw ApiException.bad("這張申請單沒有這一項：" + lineId);
+        for (long lineId : given.keySet()) if (!lineIds.contains(lineId)) throw ApiException.bad("此申請單無此品項：" + lineId);
         for (var row : lines) {
             long lineId = ((Number) row.get("line_id")).longValue();
             BigDecimal qty = given.getOrDefault(lineId, (BigDecimal) row.get("approved_qty"));
@@ -146,14 +146,14 @@ public class PurchaseService {
     @Transactional
     public Request approve(long id, Approve req, Staff hq) {
         requireHq(hq);
-        lock(id, null, "PENDING", "這張申請單已經處理過了");
+        lock(id, null, "PENDING", "此申請單已處理");
         var given = new HashMap<Long, BigDecimal>();
         if (req.lines() != null) for (var line : req.lines())
-            if (given.put(line.lineId(), line.approvedQty()) != null) throw ApiException.bad("同一項只能填一次");
+            if (given.put(line.lineId(), line.approvedQty()) != null) throw ApiException.bad("同一品項僅可填寫一次");
         var lines = jdbc.queryForList("SELECT line_id, requested_qty FROM purchase_request_line WHERE request_id = ?", id);
         var lineIds = new HashSet<Long>();
         for (var row : lines) lineIds.add(((Number) row.get("line_id")).longValue());
-        for (long lineId : given.keySet()) if (!lineIds.contains(lineId)) throw ApiException.bad("這張申請單沒有這一項：" + lineId);
+        for (long lineId : given.keySet()) if (!lineIds.contains(lineId)) throw ApiException.bad("此申請單無此品項：" + lineId);
         boolean any = false;
         for (var row : lines) {
             long lineId = ((Number) row.get("line_id")).longValue();
@@ -161,7 +161,7 @@ public class PurchaseService {
             if (qty.signum() > 0) any = true;
             jdbc.update("UPDATE purchase_request_line SET approved_qty = ? WHERE line_id = ?", qty, lineId);
         }
-        if (!any) throw ApiException.bad("每一項都核准 0 的話，請改用「退回」");
+        if (!any) throw ApiException.bad("所有品項核准數量皆為 0 時，請改用「退回」");
         jdbc.update("UPDATE purchase_request SET status = 'APPROVED', reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE request_id = ?",
                 hq.id(), Timestamp.valueOf(now()), blank(req.note()), id);
         return one(id);
@@ -171,7 +171,7 @@ public class PurchaseService {
     @Transactional
     public Request reject(long id, Reject req, Staff hq) {
         requireHq(hq);
-        lock(id, null, "PENDING", "這張申請單已經處理過了");
+        lock(id, null, "PENDING", "此申請單已處理");
         jdbc.update("UPDATE purchase_request SET status = 'REJECTED', reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE request_id = ?",
                 hq.id(), Timestamp.valueOf(now()), req.reason().trim(), id);
         return one(id);
@@ -181,7 +181,7 @@ public class PurchaseService {
     @Transactional
     public Request ship(long id, Staff hq) {
         requireHq(hq);
-        lock(id, null, "APPROVED", "只有已核准的申請單可以出貨");
+        lock(id, null, "APPROVED", "僅已核准之申請單可出貨");
         jdbc.update("UPDATE purchase_request SET status = 'SHIPPED', shipped_by = ?, shipped_at = ? WHERE request_id = ?",
                 hq.id(), Timestamp.valueOf(now()), id);
         return one(id);
@@ -190,19 +190,19 @@ public class PurchaseService {
     // ---------- 內部 ----------
 
     private long requireManagerStore(Staff staff) {
-        if (!"MANAGER".equals(staff.level())) throw ApiException.forbidden("只有店長可以申請進貨");
+        if (!"MANAGER".equals(staff.level())) throw ApiException.forbidden("僅限店長申請進貨");
         return stores.of(staff).id();
     }
 
     private static void requireHq(Staff staff) {
-        if (!"HQ".equals(staff.level())) throw ApiException.forbidden("只有總部可以處理進貨申請");
+        if (!"HQ".equals(staff.level())) throw ApiException.forbidden("僅限總部處理進貨申請");
     }
 
     /** 鎖住表頭並檢查狀態；store 不是 null 時只能動自己店的（別間店的當作找不到）。 */
     private void lock(long id, Long store, String expected, String wrongStatus) {
         var rows = jdbc.queryForList("SELECT store_id, status FROM purchase_request WHERE request_id = ? FOR UPDATE", id);
         if (rows.isEmpty() || (store != null && ((Number) rows.get(0).get("store_id")).longValue() != store))
-            throw ApiException.missing("找不到這張進貨申請");
+            throw ApiException.missing("查無此進貨申請");
         if (!expected.equals(rows.get(0).get("status"))) throw ApiException.conflict(wrongStatus);
     }
 
@@ -212,7 +212,7 @@ public class PurchaseService {
         if (store != null) { where.append(" AND r.store_id = ?"); args.add(store); }
         String s = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
         if (s != null) {
-            if (!STATUSES.contains(s)) throw ApiException.bad("狀態只能是 " + String.join("、", new TreeSet<>(STATUSES)));
+            if (!STATUSES.contains(s)) throw ApiException.bad("狀態僅限 " + String.join("、", new TreeSet<>(STATUSES)));
             where.append(" AND r.status = ?"); args.add(s);
         }
         if (from != null || to != null || s == null) {
@@ -228,7 +228,7 @@ public class PurchaseService {
 
     private Request one(long id) {
         var list = requests(" WHERE r.request_id = ?", new Object[] { id });
-        if (list.isEmpty()) throw ApiException.missing("找不到這張進貨申請");
+        if (list.isEmpty()) throw ApiException.missing("查無此進貨申請");
         return list.get(0);
     }
 

@@ -22,16 +22,16 @@ public final class MaterialAdminDtos {
                                boolean showInSale, int usedInPreps, int usedInRecipes, int usedInToppings) { }
 
     public record InventoryRequest(
-            @NotBlank(message = "請填原料名稱") @Size(max = 50, message = "原料名稱最多 50 字") String name,
+            @NotBlank(message = "請填寫原料名稱") @Size(max = 50, message = "原料名稱最多 50 字") String name,
             @Size(max = 20, message = "分類最多 20 字") String category,
-            @NotBlank(message = "請填基本單位") @Size(max = 10, message = "基本單位最多 10 字") String baseUnit,
+            @NotBlank(message = "請填寫基本單位") @Size(max = 10, message = "基本單位最多 10 字") String baseUnit,
             @Size(max = 50, message = "單位備註最多 50 字") String unitNote,
-            @DecimalMin(value = "0.001", message = "每單位大小要大於 0") @Digits(integer = 9, fraction = 3, message = "每單位大小最多小數 3 位") BigDecimal unitSize,
+            @DecimalMin(value = "0.001", message = "每單位大小須大於 0") @Digits(integer = 9, fraction = 3, message = "每單位大小最多小數 3 位") BigDecimal unitSize,
             String unitSizeUnit,
             @Size(max = 10, message = "包裝單位最多 10 字") String packUnit,
-            @DecimalMin(value = "0.01", message = "每包數量要大於 0") @Digits(integer = 10, fraction = 2, message = "每包數量最多小數 2 位") BigDecimal perPack,
+            @DecimalMin(value = "0.01", message = "每包數量須大於 0") @Digits(integer = 10, fraction = 2, message = "每包數量最多小數 2 位") BigDecimal perPack,
             Boolean displayByPack,
-            @DecimalMin(value = "0", message = "成本不能是負的") @Digits(integer = 8, fraction = 2, message = "成本最多小數 2 位") BigDecimal unitCost,
+            @DecimalMin(value = "0", message = "成本不可為負數") @Digits(integer = 8, fraction = 2, message = "成本最多小數 2 位") BigDecimal unitCost,
             Boolean onSale,
             Boolean showInSale) { }
 
@@ -45,19 +45,19 @@ public final class MaterialAdminDtos {
     public record PrepLineRequest(
             Long inventoryId,
             Long subPrepId,
-            @NotNull(message = "請填用量") @DecimalMin(value = "0.001", message = "用量最少 0.001") @Digits(integer = 8, fraction = 3, message = "用量最多小數 3 位") BigDecimal qty,
+            @NotNull(message = "請填寫用量") @DecimalMin(value = "0.001", message = "用量最少 0.001") @Digits(integer = 8, fraction = 3, message = "用量最多小數 3 位") BigDecimal qty,
             Boolean link) { }
 
     public record PrepRequest(
-            @NotBlank(message = "請填半成品名稱") @Size(max = 30, message = "半成品名稱最多 30 字") String name,
+            @NotBlank(message = "請填寫半成品名稱") @Size(max = 30, message = "半成品名稱最多 30 字") String name,
             @Size(max = 20, message = "分類最多 20 字") String category,
             @Size(max = 50, message = "單位備註最多 50 字") String unitNote,
-            @DecimalMin(value = "0.001", message = "每份大小要大於 0") @Digits(integer = 9, fraction = 3, message = "每份大小最多小數 3 位") BigDecimal unitSize,
+            @DecimalMin(value = "0.001", message = "每份大小須大於 0") @Digits(integer = 9, fraction = 3, message = "每份大小最多小數 3 位") BigDecimal unitSize,
             String unitSizeUnit,
             @Size(max = 2000, message = "製作步驟最多 2000 字") String steps,
             Boolean onSale,
             Boolean showInSale,
-            @NotNull(message = "請給材料清單（可以是空的）") @Size(max = 30, message = "材料最多 30 項") List<@Valid PrepLineRequest> ingredients) { }
+            @NotNull(message = "請提供材料清單（可為空）") @Size(max = 30, message = "材料最多 30 項") List<@Valid PrepLineRequest> ingredients) { }
 
     /** 分類選單：原料、半成品目前用過的分類。 */
     public record Categories(List<String> inventory, List<String> prep) { }

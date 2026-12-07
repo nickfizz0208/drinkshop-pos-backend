@@ -165,7 +165,7 @@ class MemberApiTest {
     @Test void orderWithUnknownMemberGivesClearMessage() throws Exception {
         int before=jdbc.queryForObject("SELECT COUNT(*) FROM pos_order",Integer.class);
         var error=read(order("0988000000").andExpect(status().isNotFound()));
-        assertEquals("找不到此會員電話，請先建立會員",error.get("message").asText());
+        assertEquals("查無此會員電話，請先建立會員",error.get("message").asText());
         assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM pos_order",Integer.class));
         insertMember("0988000000","新會員");
         order("0988000000").andExpect(status().isOk());

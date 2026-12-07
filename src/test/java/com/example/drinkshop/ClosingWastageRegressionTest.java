@@ -136,6 +136,37 @@ public class ClosingWastageRegressionTest {
         org.junit.jupiter.api.Assertions.assertEquals("OPEN",shifts.getShift(1L,day).getStatus());
     }
 
+    @Test void managerSeesMonthlyCashHistoryWithNames() throws Exception {
+        // 對帳紀錄：店長選月份看每一天（新的在前），附開關班員工名字；系統關班還沒補記的標 needsCount
+        jdbc.update("INSERT INTO staff_account(store_id,staff_id,username,password_hash,name,level,active) VALUES (1,30,'cash_manager',?,'清點店長','MANAGER',TRUE)",passwordEncoder.encode(TEST_PASS));
+        jdbc.update("INSERT INTO daily_shift(store_id,business_date,status,opened_by,opened_at,petty_cash,roles_json,revenue_by_payment,cups,expected_cash,counted_cash,diff_reason,closed_by,closed_at)"
+            + " VALUES (1,'2026-10-26','CLOSED',10,'2026-10-26 09:00:00',1000,'[]','{}',0,1000,990,'找零短少',10,'2026-10-26 22:00:00')");
+        jdbc.update("INSERT INTO daily_shift(store_id,business_date,status,opened_by,opened_at,petty_cash,roles_json,revenue_by_payment,cups,expected_cash,diff_reason,closed_at)"
+            + " VALUES (1,'2026-10-27','CLOSED',10,'2026-10-27 09:00:00',1000,'[]','{}',0,1000,'系統逾午夜自動收班','2026-10-27 23:59:59')");
+        String name = jdbc.queryForObject("SELECT name FROM staff_account WHERE staff_id=10", String.class);
+        mockMvc.perform(get("/api/daily-shifts/history").param("month","2026-10").with(login("cash_manager",TEST_PASS)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].businessDate").value("2026-10-28"))
+            .andExpect(jsonPath("$[0].status").value("OPEN"))
+            .andExpect(jsonPath("$[0].revenue").doesNotExist())
+            .andExpect(jsonPath("$[1].businessDate").value("2026-10-27"))
+            .andExpect(jsonPath("$[1].systemClose").value(true))
+            .andExpect(jsonPath("$[1].needsCount").value(true))
+            .andExpect(jsonPath("$[1].difference").doesNotExist())
+            .andExpect(jsonPath("$[2].businessDate").value("2026-10-26"))
+            .andExpect(jsonPath("$[2].needsCount").value(false))
+            .andExpect(jsonPath("$[2].difference").value(-10))
+            .andExpect(jsonPath("$[2].openedByName").value(name))
+            .andExpect(jsonPath("$[2].closedByName").value(name))
+            .andExpect(jsonPath("$[2].closedAt").value("2026-10-26 22:00"));
+        mockMvc.perform(get("/api/daily-shifts/history").param("month","2026-09").with(login("cash_manager",TEST_PASS)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mockMvc.perform(get("/api/daily-shifts/history").param("month","2026/10").with(login("cash_manager",TEST_PASS)))
+            .andExpect(status().isBadRequest());
+        for (var user : java.util.List.of(TEST_USER, POS_USER))
+            mockMvc.perform(get("/api/daily-shifts/history").with(login(user,TEST_PASS))).andExpect(status().isForbidden());
+    }
+
     @Test void simultaneousCashCountsOnlyAcceptOneManager() throws Exception {
         jdbc.update("UPDATE daily_shift SET status='CLOSED',closed_at='2026-10-28 23:59:59',cups=0,revenue_by_payment='{}',expected_cash=1000,diff_reason='系統逾午夜自動收班' WHERE business_date=?",day);
         var start = new java.util.concurrent.CountDownLatch(1);

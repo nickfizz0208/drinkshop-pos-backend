@@ -233,7 +233,7 @@ class ShiftStaffApiTest {
     void clockNeedsOwnPin() throws Exception {
         openToday();
         clock("clock-in", 10, "1111").andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("打卡密碼錯誤，還可以再試 4 次"));
+                .andExpect(jsonPath("$.message").value("打卡密碼錯誤，尚可嘗試 4 次"));
         mvc.perform(post("/api/shift-staff/clock-in").with(login("s_pos", PASSWORD))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"staffId\":10}")).andExpect(status().isBadRequest());
         // 錯的次數不會因為打卡失敗而回滾

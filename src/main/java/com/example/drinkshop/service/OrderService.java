@@ -57,9 +57,9 @@ public class OrderService {
      */
     static void requireSourceAllowed(Staff staff,OrderRequests.Source source) {
         if ("POS".equals(staff.level()) && source!=OrderRequests.Source.TAKE_OUT)
-            throw ApiException.bad("POS 前台只能接外帶，預約、外送請到 POS 後台");
+            throw ApiException.bad("POS 前台僅受理外帶，預約及外送請至 POS 後台");
         if ("POS_BACK".equals(staff.level()) && source!=OrderRequests.Source.DINE_IN && source!=OrderRequests.Source.PHONE_DELIVERY)
-            throw ApiException.bad("POS 後台只能接預約、外送，外帶請到 POS 前台");
+            throw ApiException.bad("POS 後台僅受理預約及外送，外帶請至 POS 前台");
     }
 
     public Staff actor(String username) {
@@ -81,7 +81,7 @@ public class OrderService {
         if (request.payment()==Payment.UBER_EATS)
             throw ApiException.bad("付款方式請選擇現金、信用卡或 LINE Pay；Uber Eats 請設為訂單來源");
         if (request.unpaid() && (request.payment()!=null || request.receivedCash()!=null))
-            throw ApiException.bad("稍後收款的訂單不能填付款方式或實收現金");
+            throw ApiException.bad("稍後收款之訂單不可填寫付款方式或實收現金");
         if (!request.unpaid() && request.payment()==null) throw ApiException.bad("請選擇付款方式");
         InvoiceService.normalize(request.invoice()); // 統編、載具、捐贈的組合不對就先擋下，不建單
         LocalDate date=days.today(store.id());
@@ -90,8 +90,8 @@ public class OrderService {
         existing=repo.rows("SELECT * FROM pos_order WHERE order_no=?",orderNo);
         if (!existing.isEmpty()) return replay(existing.getFirst(),hash,staff.id());
         if (request.memberPhone()!=null && repo.rows("SELECT phone FROM member WHERE store_id=? AND phone=?",store.id(),request.memberPhone()).isEmpty())
-            throw ApiException.missing("找不到此會員電話，請先建立會員");
-        if (request.payment()!=Payment.CASH && request.receivedCash()!=null) throw ApiException.bad("非現金付款不需要實收現金");
+            throw ApiException.missing("查無此會員電話，請先建立會員");
+        if (request.payment()!=Payment.CASH && request.receivedCash()!=null) throw ApiException.bad("非現金付款無須填寫實收現金");
 
         var priced=new ArrayList<Priced>();
         BigDecimal total=Money.ZERO;
@@ -103,7 +103,7 @@ public class OrderService {
             // 非飲料商品（073，購物袋等）：不套用飲品的冷熱、甜度、加料規則，也不能加料或客製
             if ("GOODS".equals(product.get("kind"))) {
                 if (!item.toppingIds().isEmpty() || !item.optionIds().isEmpty())
-                    throw ApiException.bad("「"+product.get("name")+"」不是飲料，不能加料或客製");
+                    throw ApiException.bad("「"+product.get("name")+"」非飲品，無法加料或客製");
             } else rules.validate(item,product);
             // 原料或半成品售完（028）：用到它的飲品一起售完
             var stopped=sale.stoppedMaterialsOfProduct(store.id(),item.productId());
@@ -124,7 +124,7 @@ public class OrderService {
                 if (sale.toppingSelfStopped(store.id(),id)) throw ApiException.conflict("加料「"+topping.get("name")+"」已售完");
                 // 每種加料最多幾份記在資料庫 topping.max_qty（040）
                 int max=number(topping,"max_qty") > 0 ? (int)number(topping,"max_qty") : 1;
-                if (count>max) throw ApiException.bad("「"+topping.get("name")+"」最多加 "+max+" 份");
+                if (count>max) throw ApiException.bad("「"+topping.get("name")+"」最多可加 "+max+" 份");
                 var toppingStopped=sale.stoppedMaterialsOfTopping(store.id(),id);
                 if (!toppingStopped.isEmpty()) throw ApiException.conflict("加料「"+topping.get("name")+"」已售完（"+String.join("、",toppingStopped)+" 售完）");
                 int freeQty=Long.valueOf(id).equals(freeToppingId) ? 1 : 0;
@@ -133,20 +133,37 @@ public class OrderService {
                 topping.put("free_qty",freeQty);
                 toppings.add(topping);
             }
-            // 客製選項（041）：不用錢、沒有衝突規則，只檢查選項存在、還在用、份數不超過 custom_option.max_qty
+            // 客製選項（041）：檢查選項存在、還在用、份數不超過 custom_option.max_qty
+            // 價格差（075）：每份加減 price_delta（環保杯 −5 這類）；sizes＝只有這些容量能選；同一組（option_group）一杯只能選一個
             var optionCounts=new LinkedHashMap<Long,Integer>();
             for (long id:item.optionIds()) optionCounts.merge(id,1,Integer::sum);
             var options=new ArrayList<Map<String,Object>>();
+            var groups=new HashMap<String,String>();
             for (var entry:optionCounts.entrySet()) {
-                var found=repo.rows("SELECT option_id,name,max_qty,active FROM custom_option WHERE option_id=?",entry.getKey());
+                var found=repo.rows("SELECT option_id,name,max_qty,active,price_delta,sizes,option_group FROM custom_option WHERE option_id=?",entry.getKey());
                 if (found.isEmpty()) throw ApiException.missing("找不到客製選項");
                 var option=new LinkedHashMap<>(found.getFirst());
-                if (!flag(option,"active")) throw ApiException.conflict("客製選項「"+option.get("name")+"」已停用");
+                String optionName=String.valueOf(option.get("name"));
+                if (!flag(option,"active")) throw ApiException.conflict("客製選項「"+optionName+"」已停用");
                 if (entry.getValue()>number(option,"max_qty"))
-                    throw ApiException.bad("客製「"+option.get("name")+"」最多 "+number(option,"max_qty")+" 份");
+                    throw ApiException.bad("客製「"+optionName+"」最多 "+number(option,"max_qty")+" 份");
+                Object sizes=option.get("sizes");
+                if (sizes!=null && !sizes.toString().isBlank()
+                        && !java.util.Arrays.asList(sizes.toString().split(",")).contains(item.size().name()))
+                    throw ApiException.bad("客製「"+optionName+"」不適用於此容量");
+                Object group=option.get("option_group");
+                if (group!=null && !group.toString().isBlank()) {
+                    String other=groups.put(group.toString(),optionName);
+                    if (other!=null) throw ApiException.bad("「"+other+"」和「"+optionName+"」每杯僅可擇一");
+                }
+                BigDecimal delta=option.get("price_delta")==null?BigDecimal.ZERO:new BigDecimal(option.get("price_delta").toString());
+                price=price.add(delta.multiply(BigDecimal.valueOf(entry.getValue())));
                 option.put("qty",entry.getValue());
+                option.put("price_delta",delta);
                 options.add(option);
             }
+            // 折扣最多折到 0 元，不會變成負的
+            if (price.signum()<0) price=BigDecimal.ZERO;
             price=Money.checked(price);
             total=Money.checked(total.add(price.multiply(BigDecimal.valueOf(item.qty()))));
             priced.add(new Priced(item,product,toppings,options,price));
@@ -188,9 +205,9 @@ public class OrderService {
             // price_at_order 是一份的價格，qty 是份數（039），free_qty 是其中免費的份數（046）
             for(var topping:line.toppings()) repo.update("INSERT INTO order_item_topping(item_id,topping_id,topping_name,qty,free_qty,price_at_order) VALUES (?,?,?,?,?,?)",
                 itemId,topping.get("topping_id"),topping.get("name"),topping.get("qty"),topping.get("free_qty"),topping.get("price"));
-            // 客製選項存當時的名稱與份數（041）
-            for(var option:line.options()) repo.update("INSERT INTO order_item_option(item_id,option_id,option_name,qty) VALUES (?,?,?,?)",
-                itemId,option.get("option_id"),option.get("name"),option.get("qty"));
+            // 客製選項存當時的名稱、份數（041）與每份價格差（075）
+            for(var option:line.options()) repo.update("INSERT INTO order_item_option(item_id,option_id,option_name,qty,price_at_order) VALUES (?,?,?,?,?)",
+                itemId,option.get("option_id"),option.get("name"),option.get("qty"),option.get("price_delta"));
         }
         // 已收款就開發票（072）；稍後收款的單等收款時才開
         if (!request.unpaid()) invoices.sync(orderId,request.invoice(),null,staff.id());
@@ -202,7 +219,7 @@ public class OrderService {
         String column=switch(size) { case M -> "price_m"; case L -> "price_l"; case BOTTLE -> "price_bottle"; };
         if (product.get(column)==null) {
             String label=switch(size) { case M -> "中杯"; case L -> "大杯"; case BOTTLE -> "瓶裝"; };
-            throw ApiException.bad("「"+product.get("name")+"」沒有賣"+label);
+            throw ApiException.bad("「"+product.get("name")+"」未販售"+label);
         }
         return Money.from(product,column);
     }
@@ -237,14 +254,14 @@ public class OrderService {
             if(request.payment().name().equals(order.get("payment")) &&
                 Objects.equals(Money.canonical(request.receivedCash()),Money.canonical((BigDecimal)order.get("received_cash"))))
                 return repo.detail(id);
-            throw ApiException.conflict("此訂單已收款，請重新整理確認，不能重複收款");
+            throw ApiException.conflict("此訂單已收款，請重新整理確認，不可重複收款");
         }
-        if("CANCELLED".equals(order.get("status"))) throw ApiException.conflict("已取消的訂單不能收款");
+        if("CANCELLED".equals(order.get("status"))) throw ApiException.conflict("已取消之訂單無法收款");
         InvoiceService.normalize(request.invoice());
         BigDecimal amount=Money.from(order,"total"),cash=request.receivedCash();
         if(request.payment()==Payment.CASH) {
             if(cash==null || Money.checked(cash).compareTo(amount)<0) throw ApiException.bad("實收現金不足");
-        } else if(cash!=null) throw ApiException.bad("非現金付款不需要實收現金");
+        } else if(cash!=null) throw ApiException.bad("非現金付款無須填寫實收現金");
         repo.update("UPDATE pos_order SET payment_status='PAID',payment=?,paid_amount=?,received_cash=?,change_cash=?,updated_at=? WHERE order_id=?",
             request.payment().name(),amount,cash,cash==null?null:cash.subtract(amount),LocalDateTime.now(clock),id);
         // 結帳就完成：收到錢這張就完成了
@@ -271,7 +288,7 @@ public class OrderService {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Map<String,Object> complete(long id,String username) {
         var staff=actor(username); var order=lockOrder(id,staff);
-        if("UNPAID".equals(order.get("payment_status"))) throw ApiException.conflict("這張訂單還沒收款，請先收款");
+        if("UNPAID".equals(order.get("payment_status"))) throw ApiException.conflict("此訂單尚未收款，請先完成收款");
         markCompleted(id);
         return repo.detail(id);
     }
@@ -279,7 +296,7 @@ public class OrderService {
     private void lockShift(long storeId,LocalDate date) {
         var rows=repo.rows("SELECT * FROM daily_shift WHERE store_id=? AND business_date=? FOR UPDATE",storeId,date);
         if(rows.isEmpty() || !"OPEN".equals(rows.getFirst().get("status")))
-            throw ApiException.conflict("此營業日尚未開班或已日結，不能結帳或修改訂單");
+            throw ApiException.conflict("此營業日尚未開班或已日結，無法結帳或修改訂單");
     }
     /** 訂單必須是登入帳號那間店的；別間店的訂單當作找不到（052）。回傳訂單主檔。 */
     public Map<String,Object> requireOrderOfStore(long id) { return requireOrderOfStore(id,stores.id()); }
@@ -329,7 +346,7 @@ public class OrderService {
         if(next==ItemStatus.PICKED_UP) {
             if("UNPAID".equals(order.get("payment_status"))) throw ApiException.conflict("請先完成收款，再整單取餐");
             if(items.stream().anyMatch(i->Set.of("PENDING","MAKING").contains(i.get("status"))))
-                throw ApiException.conflict("還有飲品尚未製作完成，不能整單取餐");
+                throw ApiException.conflict("尚有飲品未製作完成，無法整單取餐");
         }
         // 已取消、已損耗或已走到後面階段的明細，不會被整單按鈕倒退或覆寫。
         for(var item:items) if(previous.equals(item.get("status")))
@@ -356,7 +373,7 @@ public class OrderService {
         BigDecimal available=Money.from(order,"paid_amount").subtract(Money.from(order,"refunded_amount"));
         BigDecimal maximum=cancelledValue.min(available);
         BigDecimal refund=request.refundAmount()==null?maximum:Money.checked(request.refundAmount());
-        if(refund.compareTo(maximum)>0) throw ApiException.bad("退款不能超過本次取消品項金額或尚未退還的已收款");
+        if(refund.compareTo(maximum)>0) throw ApiException.bad("退款金額不可超過本次取消品項金額或尚未退還之已收款");
         boolean needsManager=active.stream().anyMatch(i->!"PENDING".equals(i.get("status")));
         // needsManager 是舊變數名；目前已取消 PIN 審核，approved_by 記錄實際操作員工。
         Long approved=needsManager?staff.id():null;
@@ -388,7 +405,7 @@ public class OrderService {
         lockOrder(orderId,staff);
         var item=repo.one("SELECT status FROM order_item WHERE item_id=? FOR UPDATE",itemId);
         if (!Set.of("MAKING","DONE","WASTED").contains(item.get("status")))
-            throw ApiException.conflict("只有製作中或待取餐品項可報廢；待製作請走取消，已取餐不支援報廢");
+            throw ApiException.conflict("僅製作中或待取餐品項可報廢；待製作品項請使用取消功能，已取餐品項不支援報廢");
         return cancel(orderId,itemId,request,username);
     }
 
