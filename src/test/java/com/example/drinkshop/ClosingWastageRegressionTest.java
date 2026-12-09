@@ -123,8 +123,6 @@ public class ClosingWastageRegressionTest {
         }
         mockMvc.perform(get("/api/daily-shifts/2026-10-27").with(login("cash_manager",TEST_PASS)))
             .andExpect(status().isOk()).andExpect(jsonPath("$.countedCash").doesNotExist());
-        mockMvc.perform(post(path).with(login("cash_manager",TEST_PASS)).contentType(MediaType.APPLICATION_JSON).content("{\"countedCash\":980}"))
-            .andExpect(status().isBadRequest());
         for (int i=0; i<2; i++)
             mockMvc.perform(post(path).with(login("cash_manager",TEST_PASS)).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.countedCash").value(980))

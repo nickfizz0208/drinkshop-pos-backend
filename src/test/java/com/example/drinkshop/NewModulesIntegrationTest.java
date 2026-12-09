@@ -320,7 +320,7 @@ public class NewModulesIntegrationTest {
     }
 
     @Test
-    void cashShortageRequiresReason() throws Exception {
+    void cashShortageReasonIsOptional() throws Exception {
         LocalDate testDate = LocalDate.of(2027, 5, 22);
         mockMvc.perform(post("/api/daily-shifts/open")
                         .with(login(TEST_USER, TEST_PASS))
@@ -328,22 +328,17 @@ public class NewModulesIntegrationTest {
                         .content(mapper.writeValueAsString(new OpenShiftRequest(testDate, new BigDecimal("2000"), "[]", 11L))))
                 .andExpect(status().isCreated());
         insertClockIn(testDate, LocalDateTime.now(clock).minusHours(1));
-        // 短少 10 元沒寫原因：400，班次維持 OPEN
+        // 短少 10 元沒寫原因也可以關班（差異原因選填），短溢金額照樣記錄
         mockMvc.perform(post("/api/daily-shifts/close")
                         .with(login(TEST_USER, TEST_PASS))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(new CloseShiftRequest(testDate, new BigDecimal("1990"), "  ", 11L))))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("現金短少 $10（應有 $2000），請填寫差異原因"));
-        org.junit.jupiter.api.Assertions.assertEquals("OPEN",
-                jdbc.queryForObject("SELECT status FROM daily_shift WHERE business_date=?", String.class, testDate));
-        // 寫了原因就可以關班
-        mockMvc.perform(post("/api/daily-shifts/close")
-                        .with(login(TEST_USER, TEST_PASS))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(mapper.writeValueAsString(new CloseShiftRequest(testDate, new BigDecimal("1990"), "找錯零錢", 11L))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.diffAmount").value(-10.0));
+        org.junit.jupiter.api.Assertions.assertEquals("CLOSED",
+                jdbc.queryForObject("SELECT status FROM daily_shift WHERE business_date=?", String.class, testDate));
+        org.junit.jupiter.api.Assertions.assertNull(
+                jdbc.queryForObject("SELECT diff_reason FROM daily_shift WHERE business_date=?", String.class, testDate));
     }
 
     private void insertClockIn(LocalDate businessDate, LocalDateTime clockInAt) {

@@ -82,14 +82,11 @@ public class DailyShiftService {
         BigDecimal expected = shift.getPettyCash().add(receipts.getOrDefault("CASH", Money.ZERO));
         BigDecimal counted = Money.checked(countedCash);
         BigDecimal difference = counted.subtract(expected);
-        if (difference.signum()!=0 && (diffReason==null || diffReason.isBlank()))
-            throw ApiException.bad("現金" + (difference.signum()<0 ? "短少" : "溢收") + " $"
-                + difference.abs().stripTrailingZeros().toPlainString()
-                + "（應有 $" + expected.stripTrailingZeros().toPlainString() + "），請填寫差異原因");
+        // 差異原因選填：現金有短溢也可以不寫（關班摘要、對帳紀錄照樣顯示短溢金額）
         var waste = wastage.getDailyWastageSummary(storeId, date);
         LocalDateTime closedAt = LocalDateTime.now(clock);
         shift.setStatus("CLOSED"); shift.setCups(cups); shift.setExpectedCash(expected);
-        shift.setCountedCash(counted); shift.setDiffReason(diffReason); shift.setClosedBy(staffId);
+        shift.setCountedCash(counted); shift.setDiffReason(diffReason == null || diffReason.isBlank() ? null : diffReason.trim()); shift.setClosedBy(staffId);
         shift.setClosedAt(closedAt); shift.setRevenueByPayment(json.write(receipts));
         if (shift.getRevenueByPayment() == null) shift.setRevenueByPayment("{}");
         shifts.saveAndFlush(shift);
@@ -259,7 +256,8 @@ public class DailyShiftService {
         if (!"CLOSED".equals(shift.getStatus()) || !isSystemClose(shift.getDiffReason()))
             throw ApiException.conflict("僅系統關班之紀錄可補記清點");
         BigDecimal counted = Money.checked(countedCash);
-        String reason = diffReason == null || diffReason.isBlank() ? "無差額" : diffReason.trim();
+        String reason = diffReason != null && !diffReason.isBlank() ? diffReason.trim()
+                : (shift.getExpectedCash() != null && counted.compareTo(shift.getExpectedCash()) != 0 ? "未填寫" : "無差額");
         String reasonSuffix = "；差異原因：" + reason;
         String base = shift.getDiffReason().startsWith(AUTO_CLOSE_TIMED_REASON) ? AUTO_CLOSE_TIMED_REASON : AUTO_CLOSE_REASON;
         if (!base.equals(shift.getDiffReason())) {
@@ -268,8 +266,7 @@ public class DailyShiftService {
             throw ApiException.conflict("此筆清點已由店長確認，請重新整理後查看");
         }
         if (shift.getExpectedCash() == null) throw ApiException.conflict("缺少應有現金，請先核對班次資料");
-        if (counted.compareTo(shift.getExpectedCash()) != 0 && (diffReason == null || diffReason.isBlank()))
-            throw ApiException.bad("現金有差異，請填寫差異原因");
+        // 差異原因選填；有差額但沒寫時記成「未填寫」（見上方 reason）
         shift.setCountedCash(counted);
         shift.setClosedBy(staffId);
         shift.setDiffReason(base + "；清點確認 " + LocalDateTime.now(clock).withNano(0) + reasonSuffix);

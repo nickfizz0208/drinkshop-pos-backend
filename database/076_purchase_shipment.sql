@@ -15,6 +15,9 @@
 -- 舊資料：已出貨（SHIPPED）、已收貨（RECEIVED）的舊申請單，各轉成「一張出貨單」，出貨量＝核准數。
 
 SET NAMES utf8mb4;
+-- Workbench 的 Safe Updates 會擋下第 5 步的 UPDATE（條件不是主鍵）：先關掉，最後還原
+SET @pos_076_safe_updates := @@SESSION.SQL_SAFE_UPDATES;
+SET SESSION SQL_SAFE_UPDATES = 0;
 
 -- 1. purchase_request_line.shipped_qty
 SET @c := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'purchase_request_line' AND COLUMN_NAME = 'shipped_qty');
@@ -92,3 +95,5 @@ WHERE l.approved_qty > 0
 UPDATE purchase_request_line l JOIN purchase_request r ON r.request_id = l.request_id
 SET l.shipped_qty = COALESCE(l.approved_qty, 0)
 WHERE r.status IN ('SHIPPED', 'RECEIVED') AND l.shipped_qty IS NULL;
+
+SET SESSION SQL_SAFE_UPDATES = @pos_076_safe_updates;
