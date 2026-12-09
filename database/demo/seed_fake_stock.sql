@@ -104,6 +104,8 @@ BEGIN
 
   START TRANSACTION;
   -- ---------- 清掉這些分店的舊資料 ----------
+  DELETE sl FROM purchase_shipment_line sl JOIN purchase_shipment sh ON sh.shipment_id = sl.shipment_id JOIN demo_scope s ON s.store_id = sh.store_id;
+  DELETE sh FROM purchase_shipment sh JOIN demo_scope s ON s.store_id = sh.store_id;
   DELETE l FROM purchase_request_line l JOIN purchase_request r ON r.request_id = l.request_id JOIN demo_scope s ON s.store_id = r.store_id;
   DELETE r FROM purchase_request r JOIN demo_scope s ON s.store_id = r.store_id;
   DELETE w FROM material_withdrawal w JOIN demo_scope s ON s.store_id = w.store_id;
@@ -384,6 +386,20 @@ BEGIN
       SET si.book_qty = b.book WHERE si.store_id = v_store;
   END LOOP;
   CLOSE stores;
+
+  -- 076：每張已出貨／已收貨的假申請單補一張出貨單（一次全出），品項進貨紀錄才查得到
+  INSERT INTO purchase_shipment (request_id, store_id, status, note, shipped_by, shipped_at, received_by, received_at, receive_note)
+  SELECT r.request_id, r.store_id, IF(r.status = 'RECEIVED', 'RECEIVED', 'SHIPPED'), NULL,
+         COALESCE(r.shipped_by, r.reviewed_by, r.requested_by), COALESCE(r.shipped_at, r.reviewed_at, r.requested_at),
+         IF(r.status = 'RECEIVED', r.received_by, NULL), IF(r.status = 'RECEIVED', r.received_at, NULL), IF(r.status = 'RECEIVED', r.receive_note, NULL)
+  FROM purchase_request r JOIN demo_scope ds ON ds.store_id = r.store_id
+  WHERE r.status IN ('SHIPPED', 'RECEIVED') AND NOT EXISTS (SELECT 1 FROM purchase_shipment x WHERE x.request_id = r.request_id);
+  INSERT INTO purchase_shipment_line (shipment_id, request_line_id, inventory_id, shipped_qty, received_qty)
+  SELECT sh.shipment_id, l.line_id, l.inventory_id, l.approved_qty, IF(sh.status = 'RECEIVED', COALESCE(l.received_qty, 0), NULL)
+  FROM purchase_shipment sh JOIN demo_scope ds ON ds.store_id = sh.store_id JOIN purchase_request_line l ON l.request_id = sh.request_id
+  WHERE l.approved_qty > 0 AND NOT EXISTS (SELECT 1 FROM purchase_shipment_line x WHERE x.shipment_id = sh.shipment_id);
+  UPDATE purchase_request_line l JOIN purchase_request r ON r.request_id = l.request_id JOIN demo_scope ds ON ds.store_id = r.store_id
+    SET l.shipped_qty = COALESCE(l.approved_qty, 0) WHERE r.status IN ('SHIPPED', 'RECEIVED');
 
   DROP TEMPORARY TABLE IF EXISTS demo_items;
   DROP TEMPORARY TABLE IF EXISTS demo_pneed;

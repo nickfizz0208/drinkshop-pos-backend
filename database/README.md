@@ -499,3 +499,18 @@ UPDATE product SET color_tone = NULL WHERE name = '紅茶拿鐵';   -- 改回自
 
 可重複執行，**這版後端需要 075**。
 
+
+## 進貨分批出貨、結案與品項進貨紀錄（076）
+
+`076_purchase_shipment.sql`：總部可以把一張已核准的進貨申請分好幾次出貨，每次一張出貨單；店長逐批確認收貨。
+
+- 新增 `purchase_shipment`（一批出貨：誰、什麼時候出貨，誰、什麼時候收貨）、`purchase_shipment_line`（這批每項的出貨數、實收數）。
+- `purchase_request_line.shipped_qty`：這項累計出了多少；`received_qty` 改成各批實收的加總。
+- `purchase_request` 新增 `closed_by`、`closed_at`、`close_note`：總部把剩下沒出的量結案（不再出貨），一定要寫原因。
+- 申請單狀態新增 `PARTIAL`（部分出貨：出過貨但還有剩）、`CLOSED`（核准後一批都沒出就結案）。`SHIPPED`＝全部出完（或剩下的已結案）但還有批次沒收貨；`RECEIVED`＝全部出完而且每批都收貨了。
+- 每批收貨時照實收數加帳面（帳面異動備註「進貨收貨 #申請單 第 N 批」）。庫存總覽的「在途」＝已核准還沒出的（結案的不算）＋已出貨還沒收貨的批次。
+- 品項進貨紀錄（`GET /api/hq-purchase-requests/history`、店長 `GET /api/purchase-requests/history`）：出貨量依出貨日、實收量依收貨日統計；總部可依分類、區域、分店篩選，店長只看自己店、可依分類篩選。
+- 舊資料：已出貨、已收貨的舊申請單各轉成一張出貨單（出貨數＝核准數），品項進貨紀錄查得到過去的進貨。
+- `demo/seed_fake_stock.sql`、`demo/clear_fake_orders.sql` 已同步：產生假進貨時也會建立出貨單，清除時先刪出貨單。
+
+可重複執行，需要先執行 065，**這版後端需要 076**。

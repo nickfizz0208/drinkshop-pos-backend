@@ -27,6 +27,12 @@ CREATE TEMPORARY TABLE demo_days (store_id BIGINT, business_date DATE, PRIMARY K
 INSERT INTO demo_days SELECT DISTINCT store_id, business_date FROM demo_orders;
 
 -- 假訂單那幾天的進貨、取料、盤點、帳面異動、備料（seed_fake_stock.sql 產生的）
+-- 076：先刪出貨單（參照申請單）
+DELETE sl FROM purchase_shipment_line sl JOIN purchase_shipment s ON s.shipment_id = sl.shipment_id
+  JOIN purchase_request r ON r.request_id = s.request_id
+  JOIN demo_days dd ON dd.store_id = r.store_id AND dd.business_date = DATE(r.requested_at);
+DELETE s FROM purchase_shipment s JOIN purchase_request r ON r.request_id = s.request_id
+  JOIN demo_days dd ON dd.store_id = r.store_id AND dd.business_date = DATE(r.requested_at);
 DELETE l FROM purchase_request_line l JOIN purchase_request r ON r.request_id = l.request_id
   JOIN demo_days dd ON dd.store_id = r.store_id AND dd.business_date = DATE(r.requested_at);
 DELETE r FROM purchase_request r JOIN demo_days dd ON dd.store_id = r.store_id AND dd.business_date = DATE(r.requested_at);

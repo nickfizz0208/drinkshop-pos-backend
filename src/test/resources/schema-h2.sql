@@ -671,12 +671,15 @@ CREATE TABLE purchase_request (
   received_by BIGINT NULL,
   received_at DATETIME(6) NULL,
   receive_note VARCHAR(200) NULL,
+  closed_by BIGINT NULL,
+  closed_at DATETIME(6) NULL,
+  close_note VARCHAR(200) NULL,
   CONSTRAINT fk_purchase_store FOREIGN KEY (store_id) REFERENCES store (store_id),
   CONSTRAINT fk_purchase_requested_by FOREIGN KEY (requested_by) REFERENCES staff_account (staff_id),
   CONSTRAINT fk_purchase_reviewed_by FOREIGN KEY (reviewed_by) REFERENCES staff_account (staff_id),
   CONSTRAINT fk_purchase_shipped_by FOREIGN KEY (shipped_by) REFERENCES staff_account (staff_id),
   CONSTRAINT fk_purchase_received_by FOREIGN KEY (received_by) REFERENCES staff_account (staff_id),
-  CONSTRAINT chk_purchase_status CHECK (status IN ('PENDING', 'APPROVED', 'SHIPPED', 'RECEIVED', 'REJECTED', 'CANCELLED'))
+  CONSTRAINT chk_purchase_status CHECK (status IN ('PENDING', 'APPROVED', 'PARTIAL', 'SHIPPED', 'RECEIVED', 'REJECTED', 'CANCELLED', 'CLOSED'))
 );
 CREATE INDEX idx_purchase_store ON purchase_request(store_id, requested_at);
 CREATE INDEX idx_purchase_status ON purchase_request(status, requested_at);
@@ -686,12 +689,42 @@ CREATE TABLE purchase_request_line (
   inventory_id BIGINT NOT NULL,
   requested_qty DECIMAL(12,2) NOT NULL,
   approved_qty DECIMAL(12,2) NULL,
+  shipped_qty DECIMAL(12,2) NULL,
   received_qty DECIMAL(12,2) NULL,
   CONSTRAINT fk_purchase_line_request FOREIGN KEY (request_id) REFERENCES purchase_request (request_id),
   CONSTRAINT fk_purchase_line_inventory FOREIGN KEY (inventory_id) REFERENCES inventory (inventory_id),
   CONSTRAINT uq_purchase_line UNIQUE (request_id, inventory_id),
   CONSTRAINT chk_purchase_line_qty CHECK (requested_qty > 0 AND (approved_qty IS NULL OR approved_qty >= 0)
     AND (received_qty IS NULL OR received_qty >= 0))
+);
+-- 076：分批出貨（出貨單）
+CREATE TABLE purchase_shipment (
+  shipment_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  request_id BIGINT NOT NULL,
+  store_id BIGINT NOT NULL,
+  status VARCHAR(10) NOT NULL DEFAULT 'SHIPPED',
+  note VARCHAR(200) NULL,
+  shipped_by BIGINT NOT NULL,
+  shipped_at DATETIME(6) NOT NULL,
+  received_by BIGINT NULL,
+  received_at DATETIME(6) NULL,
+  receive_note VARCHAR(200) NULL,
+  CONSTRAINT fk_shipment_request FOREIGN KEY (request_id) REFERENCES purchase_request (request_id),
+  CONSTRAINT fk_shipment_store FOREIGN KEY (store_id) REFERENCES store (store_id),
+  CONSTRAINT chk_shipment_status CHECK (status IN ('SHIPPED', 'RECEIVED'))
+);
+CREATE INDEX idx_shipment_request ON purchase_shipment(request_id);
+CREATE TABLE purchase_shipment_line (
+  shipment_line_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  shipment_id BIGINT NOT NULL,
+  request_line_id BIGINT NOT NULL,
+  inventory_id BIGINT NOT NULL,
+  shipped_qty DECIMAL(12,2) NOT NULL,
+  received_qty DECIMAL(12,2) NULL,
+  CONSTRAINT fk_shipment_line_shipment FOREIGN KEY (shipment_id) REFERENCES purchase_shipment (shipment_id),
+  CONSTRAINT fk_shipment_line_request_line FOREIGN KEY (request_line_id) REFERENCES purchase_request_line (line_id),
+  CONSTRAINT uq_shipment_line UNIQUE (shipment_id, request_line_id),
+  CONSTRAINT chk_shipment_line_qty CHECK (shipped_qty > 0 AND (received_qty IS NULL OR received_qty >= 0))
 );
 
 -- 067：取料登記

@@ -48,10 +48,16 @@ public class WarehouseController {
                 SELECT l.inventory_id, SUM(l.requested_qty) AS q FROM purchase_request_line l
                 JOIN purchase_request r ON r.request_id = l.request_id
                 WHERE r.store_id = ? AND r.status = 'PENDING' GROUP BY l.inventory_id""", store);
+        // 在途（076）＝已核准還沒出的（結案的不算）＋已出貨還沒收貨的那幾批
         var transit = sums("""
-                SELECT l.inventory_id, SUM(COALESCE(l.approved_qty, 0)) AS q FROM purchase_request_line l
+                SELECT l.inventory_id, SUM(COALESCE(l.approved_qty, 0) - COALESCE(l.shipped_qty, 0)) AS q FROM purchase_request_line l
                 JOIN purchase_request r ON r.request_id = l.request_id
-                WHERE r.store_id = ? AND r.status IN ('APPROVED', 'SHIPPED') GROUP BY l.inventory_id""", store);
+                WHERE r.store_id = ? AND r.status IN ('APPROVED', 'PARTIAL') AND r.closed_at IS NULL GROUP BY l.inventory_id""", store);
+        sums("""
+                SELECT sl.inventory_id, SUM(sl.shipped_qty) AS q FROM purchase_shipment_line sl
+                JOIN purchase_shipment s ON s.shipment_id = sl.shipment_id
+                WHERE s.store_id = ? AND s.status = 'SHIPPED' GROUP BY sl.inventory_id""", store)
+                .forEach((k, v) -> transit.merge(k, v, BigDecimal::add));
         var withdrawn = sums("""
                 SELECT inventory_id, SUM(qty) AS q FROM material_withdrawal
                 WHERE store_id = ? AND voided_at IS NULL AND business_date >= ? GROUP BY inventory_id""",
