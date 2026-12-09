@@ -71,7 +71,7 @@ public class PosController {
         LocalDate today=store<0?LocalDate.now(clock):days.today(store);
         // 點餐菜單只列必要欄位，不能把扣料配方或帳號密碼雜湊傳給前端。
         // 容量價格（030）：price_m、price_l、price_bottle，null＝這杯不賣這個容量。
-        // 不可售飲品另列，購物車無法加入，保留 products 只回傳可售的契約。
+        // 不可售飲品另列（售完、材料停售），購物車無法加入，保留 products 只回傳可售的契約；總部封存的（on_sale=FALSE）不列，點餐頁不顯示。
         // 組合（046）：main＝可以當組合底的飲品；free＝可以組合、在奶茶鮮奶首份免費的加料。
         // 種類（073）：kind＝DRINK 飲料、GOODS 非飲料商品（購物袋等，點了直接加入，不開客製）。
         // 色系（032）：color_tone＝RED、ORANGE、YELLOW、GREEN、PURPLE、WHITE、CREAM、BROWN（紅橙黃綠紫白奶咖，BROWN 見 036），null＝前端依名稱、分類自動判斷。
@@ -79,7 +79,7 @@ public class PosController {
                 +SaleStatusRepository.productSellable(store,today)+" ORDER BY p.product_id"),
             "unavailableProducts",repo.rows("SELECT p.product_id,p.name,p.category,p.price_m,p.price_l,p.price_bottle,p.hot_allowed,p.color_tone,p.main,p.kind,"
                 +" CASE WHEN "+SaleStatusRepository.productOnlySoldOut(store,today)+" THEN 'SOLD_OUT' ELSE 'STOPPED' END AS availability"
-                +" FROM product p WHERE NOT ("+SaleStatusRepository.productSellable(store,today)+") ORDER BY p.product_id"),
+                +" FROM product p WHERE p.on_sale = TRUE AND NOT ("+SaleStatusRepository.productSellable(store,today)+") ORDER BY p.product_id"),
             "toppings",repo.rows("SELECT t.topping_id,t.name,t.price,t.max_qty,t.free FROM topping t WHERE "+SaleStatusRepository.toppingSellable(store,today)+" ORDER BY t.topping_id"),
             // 客製選項（041）：price_delta 每份加減多少（075），sizes 只有這些容量能選，option_group 同一組只能選一個
             "options",repo.rows("SELECT option_id,name,max_qty,price_delta,sizes,option_group FROM custom_option WHERE active=TRUE ORDER BY sort_order,option_id"));

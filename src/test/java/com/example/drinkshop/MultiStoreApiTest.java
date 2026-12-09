@@ -172,6 +172,12 @@ class MultiStoreApiTest {
             .andExpect(jsonPath("$.unavailableProducts[?(@.product_id==2)].availability").value("SOLD_OUT"))
             .andExpect(jsonPath("$.unavailableProducts[?(@.product_id==4)].availability").value("STOPPED"))
             .andExpect(jsonPath("$.toppings[*].topping_id",not(hasItem(1))));
+        // 總部封存的飲品：可售、不可售清單都不列（點餐頁不顯示）
+        jdbc.update("UPDATE product SET on_sale=FALSE WHERE product_id=3");
+        as("ts_pos",get("/api/menu"))
+            .andExpect(jsonPath("$.products[*].product_id",not(hasItem(3))))
+            .andExpect(jsonPath("$.unavailableProducts[*].product_id",not(hasItem(3))));
+        jdbc.update("UPDATE product SET on_sale=TRUE WHERE product_id=3");
         send("ts_pos",post("/api/orders"),order(1)).andExpect(status().isConflict());
         send("ts_pos",post("/api/orders"),order(2)).andExpect(status().isConflict());
         // 前鎮店照常賣
